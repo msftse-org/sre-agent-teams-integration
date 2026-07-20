@@ -18,6 +18,9 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 │   ├── SreAgentTeamsBridge.csproj
 │   ├── host.json              # Function timeout and queue settings
 │   └── local.settings.json.sample
+├── diagrams/                  # Editable architecture diagram and rendered preview
+│   ├── sre-agent-azure-resources.drawio
+│   └── sre-agent-azure-resources.png
 ├── iac/                       # Terraform root module
 │   ├── modules/
 │   │   ├── bot_bridge/        # Identity, storage, Function App, Bot, Teams channel

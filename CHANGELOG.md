@@ -2,6 +2,11 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-20 — README architecture diagram
+
+- Replaced the README Mermaid architecture block with the rendered draw.io architecture and linked it to the editable source.
+- Corrected stale Durable Functions labels in the diagram to describe the deployed Storage Queue worker.
+
 ### 2026-07-20 — Teams rail icon
 
 - Replaced the colored left-rail asset with a transparent white shield/status line icon that follows Teams outline-icon conventions.

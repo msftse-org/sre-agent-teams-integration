@@ -63,53 +63,9 @@ Key design decisions:
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    subgraph Teams["Microsoft Teams"]
-        U["User @mentions the bot"]
-    end
+[![SRE Agent and Microsoft Teams Azure architecture](diagrams/sre-agent-azure-resources.png)](diagrams/sre-agent-azure-resources.drawio)
 
-    subgraph Azure["Azure — resource group rg-sre-agent-teams"]
-        BOT["Azure Bot Service<br/>(Teams channel, UserAssignedMSI)"]
-
-        subgraph FUNC["Function App — Flex Consumption (dotnet-isolated 8.0)"]
-            MSG["Messages<br/>HTTP trigger /api/messages"]
-            WORK["ProcessInvestigation<br/>Queue trigger"]
-            HEALTH["Health<br/>HTTP trigger /api/health"]
-        end
-
-        subgraph STG["Storage Account"]
-            Q["Queue: sre-investigations"]
-            TBL["Table: threadmap<br/>(Teams thread ↔ SRE thread)"]
-            BLOB["Blob: deployment container"]
-        end
-
-        UAMI["User-Assigned Managed Identity<br/>(bot id + SRE data-plane caller)"]
-        AGENT["Azure SRE Agent<br/>Microsoft.App/agents<br/>ReadOnly / Low"]
-        APPI["Application Insights"]
-        LAW["Log Analytics workspace"]
-    end
-
-    subgraph Target["Investigated Azure resources"]
-        RES["Subscription / managed resource groups<br/>(read-only roles)"]
-    end
-
-    U -->|message activity| BOT
-    BOT -->|POST /api/messages| MSG
-    MSG -->|enqueue job| Q
-    Q --> WORK
-    WORK <-->|thread map| TBL
-    WORK -->|data-plane REST<br/>api/v1/threads| AGENT
-    WORK -->|proactive reply| BOT
-    BOT -->|posts findings| U
-
-    UAMI -. bot identity .-> BOT
-    UAMI -. SRE data-plane token .-> WORK
-    AGENT -->|read-only investigation| RES
-    FUNC --> APPI
-    AGENT --> APPI
-    APPI --> LAW
-```
+Select the diagram to open the editable diagrams.net source.
 
 ---
 
@@ -211,6 +167,9 @@ All resources are deployed into a single resource group (default
 │   ├── SreAgentTeamsBridge.csproj
 │   ├── host.json              # Function timeout and queue settings
 │   └── local.settings.json.sample
+├── diagrams/                  # Editable architecture diagram and rendered preview
+│   ├── sre-agent-azure-resources.drawio
+│   └── sre-agent-azure-resources.png
 ├── iac/                       # Terraform root module
 │   ├── modules/
 │   │   ├── bot_bridge/        # Identity, storage, Function App, Bot, Teams channel

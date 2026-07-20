@@ -25,7 +25,7 @@
                 <mxCell id="bot" parent="rg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#106EBE;strokeColor=#004578;fontColor=#ffffff;fontStyle=1;fontSize=12;" value="Azure Bot Service&#xa;+ Teams channel" vertex="1">
                     <mxGeometry height="70" width="160" x="40" y="90" as="geometry"/>
                 </mxCell>
-                <mxCell id="func" parent="rg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF3FB;strokeColor=#0078D4;fontColor=#004578;fontStyle=1;fontSize=12;" value="Function App&#xa;Flex Consumption (FC1)&#xa;Bot handler + Durable" vertex="1">
+                <mxCell id="func" parent="rg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF3FB;strokeColor=#0078D4;fontColor=#004578;fontStyle=1;fontSize=12;" value="Function App&#xa;Flex Consumption (FC1)&#xa;Bot handler + queue worker" vertex="1">
                     <mxGeometry height="90" width="180" x="320" y="80" as="geometry"/>
                 </mxCell>
                 <mxCell id="agent" parent="rg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0078D4;strokeColor=#004578;fontColor=#ffffff;fontStyle=1;fontSize=12;" value="Azure SRE Agent&#xa;Microsoft.App/agents&#xa;ReadOnly · Low" vertex="1">
@@ -37,7 +37,7 @@
                 <mxCell id="agentmi" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/identity/Managed_Identities.svg;" value="Agent UAMI" vertex="1">
                     <mxGeometry height="44" width="44" x="688" y="280" as="geometry"/>
                 </mxCell>
-                <mxCell id="st" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/storage/Storage_Accounts.svg;" value="Storage Account (Std LRS)&#xa;blob: deployment · table: threadmap" vertex="1">
+                <mxCell id="st" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/storage/Storage_Accounts.svg;" value="Storage Account (Std LRS)&#xa;queue: sre-investigations · table: threadmap" vertex="1">
                     <mxGeometry height="48" width="48" x="286" y="282" as="geometry"/>
                 </mxCell>
                 <mxCell id="appi" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/devops/Application_Insights.svg;" value="Application Insights" vertex="1">
@@ -88,7 +88,7 @@
                 <mxCell id="e4" edge="1" parent="1" source="agent" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#333333;fontColor=#333333;fontSize=11;" target="targetrg" value="investigates (read-only)">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="e5" edge="1" parent="1" source="func" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#333333;fontColor=#333333;fontSize=11;exitX=0.25;exitY=1;exitDx=0;exitDy=0;" target="st" value="Durable state + thread map">
+                <mxCell id="e5" edge="1" parent="1" source="func" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#333333;fontColor=#333333;fontSize=11;exitX=0.25;exitY=1;exitDx=0;exitDy=0;" target="st" value="Queue + thread map">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
                 <mxCell id="i1" edge="1" parent="1" source="botmi" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=open;dashed=1;strokeColor=#999999;fontColor=#999999;fontSize=10;" target="bot" value="identity">
