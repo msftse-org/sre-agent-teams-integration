@@ -21,6 +21,7 @@ data "azurerm_resource_group" "existing" {
 
 module "identity" {
   source = "./modules/identity"
+  count  = var.create_sre_agent ? 1 : 0
 
   name_prefix         = var.name_prefix
   resource_group_name = local.resource_group_name
@@ -36,14 +37,23 @@ module "monitoring" {
   location            = var.location
   retention_days      = var.log_analytics_retention_days
   tags                = var.tags
+
+  create_application_insights                       = var.create_application_insights
+  existing_application_insights_name                = var.existing_application_insights_name
+  existing_application_insights_resource_group_name = var.existing_application_insights_resource_group_name
+  create_log_analytics_workspace                    = var.create_log_analytics_workspace
+  existing_log_analytics_workspace_id               = var.existing_log_analytics_workspace_id
 }
 
 # Grant the agent identity Reader across the subscription, plus specialized
-# read-only roles on any explicitly managed resource groups.
+# read-only roles on any explicitly managed resource groups. When bringing your
+# own SRE Agent, its identity RBAC is left untouched (manage_identity_rbac);
+# only the optional approved-group assignment on the agent scope is applied.
 module "rbac" {
   source = "./modules/rbac"
 
-  agent_principal_id         = module.identity.principal_id
+  agent_principal_id         = try(module.identity[0].principal_id, null)
+  manage_identity_rbac       = var.create_sre_agent
   subscription_id            = data.azurerm_client_config.current.subscription_id
   managed_resource_group_ids = var.managed_resource_group_ids
   agent_id                   = module.sre_agent.id
@@ -53,10 +63,13 @@ module "rbac" {
 module "sre_agent" {
   source = "./modules/sre_agent"
 
+  create            = var.create_sre_agent
+  existing_agent_id = var.existing_sre_agent_id
+
   agent_name                 = var.agent_name
   resource_group_id          = local.resource_group_id
   location                   = var.location
-  identity_id                = module.identity.id
+  identity_id                = try(module.identity[0].id, null)
   managed_resource_group_ids = var.managed_resource_group_ids
   action_mode                = var.action_mode
   access_level               = var.access_level

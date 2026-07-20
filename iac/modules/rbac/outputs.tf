@@ -1,7 +1,7 @@
 output "reader_role_assignment_ids" {
   description = "IDs of the read-only role assignments granted to the agent identity."
   value = concat(
-    [azurerm_role_assignment.agent_subscription_reader.id],
+    [for ra in azurerm_role_assignment.agent_subscription_reader : ra.id],
     [for ra in azurerm_role_assignment.agent_reader : ra.id],
   )
 }

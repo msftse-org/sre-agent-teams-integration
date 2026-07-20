@@ -24,8 +24,8 @@ output "agent_provisioning_state" {
 }
 
 output "agent_identity_principal_id" {
-  description = "Principal ID of the managed identity available for the agent."
-  value       = module.identity.principal_id
+  description = "Principal ID of the managed identity available for the agent. Null when bringing your own SRE Agent."
+  value       = try(module.identity[0].principal_id, null)
 }
 
 output "application_insights_id" {

@@ -74,15 +74,25 @@ public sealed class InvestigationWorker(
         InvestigationProgress progress,
         CancellationToken cancellationToken)
     {
-        var appId = configuration["MicrosoftAppId"]
-            ?? throw new InvalidOperationException("MicrosoftAppId is not configured.");
-        var prefix = progress.IsWarning ? "Warning: " : "";
-        await adapter.ContinueConversationAsync(
-            appId,
-            job.ConversationReference,
-            async (turnContext, token) => await turnContext.SendActivityAsync(
-                $"{prefix}{progress.Text}",
-                cancellationToken: token),
-            cancellationToken);
+        try
+        {
+            var appId = configuration["MicrosoftAppId"]
+                ?? throw new InvalidOperationException("MicrosoftAppId is not configured.");
+            var prefix = progress.IsWarning ? "Warning: " : "";
+            await adapter.ContinueConversationAsync(
+                appId,
+                job.ConversationReference,
+                async (turnContext, token) => await turnContext.SendActivityAsync(
+                    $"{prefix}{progress.Text}",
+                    cancellationToken: token),
+                cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Unable to relay SRE progress for conversation {ConversationId}",
+                job.ConversationReference.Conversation?.Id);
+        }
     }
 }

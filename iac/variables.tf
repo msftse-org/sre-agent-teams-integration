@@ -48,6 +48,73 @@ variable "agent_name" {
   default     = "sre-agent-teams"
 }
 
+variable "create_sre_agent" {
+  type        = bool
+  description = "Create a new Azure SRE Agent. Set false to reuse an existing agent (provide existing_sre_agent_id). When false, the agent's own identity and read-only RBAC are left untouched."
+  default     = true
+}
+
+variable "existing_sre_agent_id" {
+  type        = string
+  description = "Resource ID of an existing Microsoft.App/agents SRE Agent to reuse when create_sre_agent = false."
+  default     = ""
+
+  validation {
+    condition     = var.existing_sre_agent_id == "" || can(regex("/providers/Microsoft.App/agents/", var.existing_sre_agent_id))
+    error_message = "existing_sre_agent_id must be a full Microsoft.App/agents resource ID."
+  }
+
+  validation {
+    condition     = var.create_sre_agent || var.existing_sre_agent_id != ""
+    error_message = "When create_sre_agent = false you must set existing_sre_agent_id."
+  }
+}
+
+variable "create_application_insights" {
+  type        = bool
+  description = "Create a new Application Insights component for agent tracing. Set false to reuse an existing component (provide existing_application_insights_name and existing_application_insights_resource_group_name)."
+  default     = true
+}
+
+variable "existing_application_insights_name" {
+  type        = string
+  description = "Name of an existing Application Insights component to reuse when create_application_insights = false."
+  default     = ""
+}
+
+variable "existing_application_insights_resource_group_name" {
+  type        = string
+  description = "Resource group of the existing Application Insights component when create_application_insights = false."
+  default     = ""
+
+  validation {
+    condition     = var.create_application_insights || (var.existing_application_insights_name != "" && var.existing_application_insights_resource_group_name != "")
+    error_message = "When create_application_insights = false you must set existing_application_insights_name and existing_application_insights_resource_group_name."
+  }
+}
+
+variable "create_log_analytics_workspace" {
+  type        = bool
+  description = "Create a new Log Analytics workspace to back a newly created Application Insights. Set false to attach the new component to an existing workspace (provide existing_log_analytics_workspace_id). Ignored when create_application_insights = false."
+  default     = true
+}
+
+variable "existing_log_analytics_workspace_id" {
+  type        = string
+  description = "Resource ID of an existing Log Analytics workspace to back a newly created Application Insights when create_log_analytics_workspace = false."
+  default     = ""
+
+  validation {
+    condition     = var.existing_log_analytics_workspace_id == "" || can(regex("/providers/Microsoft.OperationalInsights/workspaces/", var.existing_log_analytics_workspace_id))
+    error_message = "existing_log_analytics_workspace_id must be a full Microsoft.OperationalInsights/workspaces resource ID."
+  }
+
+  validation {
+    condition     = (!var.create_application_insights || var.create_log_analytics_workspace) || var.existing_log_analytics_workspace_id != ""
+    error_message = "When create_application_insights = true and create_log_analytics_workspace = false you must set existing_log_analytics_workspace_id."
+  }
+}
+
 variable "managed_resource_group_ids" {
   type        = list(string)
   description = "Resource group IDs the agent is allowed to read/investigate (e.g. the RG containing your AKS cluster). The agent's managed identity gets read-only roles on each."

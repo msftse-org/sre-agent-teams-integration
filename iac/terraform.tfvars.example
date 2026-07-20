@@ -21,6 +21,28 @@ approved_group_object_id = ""
 action_mode  = "ReadOnly"
 access_level = "Low"
 
+# ---------------------------------------------------------------------------
+# Bring your own (BYO) existing resources instead of creating new ones.
+# Leave these at their defaults to have Terraform create everything.
+# ---------------------------------------------------------------------------
+
+# Reuse an existing SRE Agent. When false, its identity + read-only RBAC are
+# left untouched (this deployment only wires the Teams bridge / approved group).
+create_sre_agent      = true
+existing_sre_agent_id = ""
+# existing_sre_agent_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/agents/<agent-name>"
+
+# Reuse an existing Application Insights component (for agent tracing).
+create_application_insights                       = true
+existing_application_insights_name                = ""
+existing_application_insights_resource_group_name = ""
+
+# Attach a newly created Application Insights to an existing Log Analytics
+# workspace instead of creating one. Ignored when create_application_insights = false.
+create_log_analytics_workspace      = true
+existing_log_analytics_workspace_id = ""
+# existing_log_analytics_workspace_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<law-name>"
+
 tags = {
   workload        = "sre-agent-teams"
   managed_by      = "terraform"

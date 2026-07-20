@@ -142,8 +142,7 @@ public sealed class SreAgentClient
             }
 
             var final = messages.LastOrDefault(message =>
-                !string.Equals(message.Author?.Role, "user", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(message.Text) &&
+                IsCompletedResponse(message) &&
                 (string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)));
             if (final is null)
             {
@@ -194,27 +193,36 @@ public sealed class SreAgentClient
         while (!cancellationToken.IsCancellationRequested)
         {
             var messages = await GetMessagesAsync(threadId, cancellationToken);
-            await ReportNewEventsAsync(
-                messages,
-                previousMessageIds,
-                reportedMessages,
-                warnings,
-                reportProgress);
+            try
+            {
+                await ReportNewEventsAsync(
+                    messages,
+                    previousMessageIds,
+                    reportedMessages,
+                    warnings,
+                    reportProgress);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Unable to parse SRE progress events for thread {ThreadId}; investigation polling will continue",
+                    threadId);
+            }
             var current = await SendAsync<ThreadResponse>(
                 HttpMethod.Get,
                 $"api/v1/threads/{Uri.EscapeDataString(threadId)}",
                 null,
                 cancellationToken);
             var candidate = messages.LastOrDefault(message =>
-                !string.Equals(message.Author?.Role, "user", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(message.Text) &&
+                IsCompletedResponse(message) &&
                 (string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)));
 
             if (current?.LastMessage?.IsComplete == true && candidate is not null)
             {
                 var fingerprint = string.Join('|', messages
                     .Where(message => string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id))
-                    .Select(message => $"{message.Id}:{message.TimeStamp}:{message.MessageType}:{message.Text}:{message.RawData.GetRawText()}"));
+                    .Select(CreateMessageKey));
                 stablePolls = string.Equals(candidateFingerprint, fingerprint, StringComparison.Ordinal)
                     ? stablePolls + 1
                     : 1;
@@ -246,7 +254,7 @@ public sealed class SreAgentClient
         foreach (var message in messages.Where(message =>
                      string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)))
         {
-            var key = $"{message.Id}|{message.TimeStamp}|{message.MessageType}|{message.Text}|{message.RawData.GetRawText()}";
+            var key = CreateMessageKey(message);
             if (!reportedMessages.Add(key))
             {
                 continue;
@@ -299,22 +307,43 @@ public sealed class SreAgentClient
 
     private static string? ExtractToolIssue(ThreadMessage message)
     {
-        var raw = message.RawData.GetRawText();
-        var normalized = $"{message.MessageType} {message.Text} {raw}".ToLowerInvariant();
-        var isIssue = normalized.Contains("error") || normalized.Contains("failed") ||
-            normalized.Contains("failure") || normalized.Contains("forbidden") ||
-            normalized.Contains("unauthorized") || normalized.Contains("permission") ||
-            normalized.Contains("network") || normalized.Contains("timed out") ||
-            normalized.Contains("timeout") || normalized.Contains("denied");
+        var status = FindStringValue(message.RawData, ["status", "state"]);
+        var detail = FindStringValue(message.RawData, ["error", "errorMessage", "failure", "failureReason"]);
+        var normalized = $"{status} {detail} {message.Text}".ToLowerInvariant();
+        var isIssue = IsFailureStatus(status) || !string.IsNullOrWhiteSpace(detail) ||
+            normalized.Contains(" failed") || normalized.Contains("failure") ||
+            normalized.Contains("forbidden") || normalized.Contains("unauthorized") ||
+            normalized.Contains("permission denied") || normalized.Contains("network error") ||
+            normalized.Contains("timed out") || normalized.Contains("timeout");
         if (!isIssue)
         {
             return null;
         }
 
-        var detail = FindStringValue(message.RawData, ["error", "message", "description", "detail", "output", "result"]);
         var title = FindStringValue(message.RawData, ["title", "name", "command", "toolName"]);
-        var text = detail ?? message.Text ?? "The SRE Agent reported a tool failure.";
+        var text = detail ?? message.Text ?? status ?? "The SRE Agent reported a tool failure.";
         return string.IsNullOrWhiteSpace(title) ? text : $"{title}: {text}";
+    }
+
+    private static bool IsFailureStatus(string? status) =>
+        status is not null && new[]
+        {
+            "error", "failed", "failure", "forbidden", "unauthorized", "denied", "timedout", "timeout"
+        }.Any(value => status.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+    private static string CreateMessageKey(ThreadMessage message)
+    {
+        string rawData;
+        try
+        {
+            rawData = message.RawData.GetRawText();
+        }
+        catch
+        {
+            rawData = string.Empty;
+        }
+
+        return $"{message.Id}|{message.TimeStamp}|{message.MessageType}|{message.Text}|{rawData}";
     }
 
     private static string? FindStringValue(JsonElement element, IReadOnlyCollection<string> names)
@@ -411,6 +440,18 @@ public sealed class SreAgentClient
         (string.Equals(message.Approval?.Status, "Pending", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(message.Approval?.Status, "PendingAuthorization", StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsCompletedResponse(ThreadMessage message)
+    {
+        var messageType = message.MessageType ?? string.Empty;
+        var isToolEvent = messageType.Contains("tool", StringComparison.OrdinalIgnoreCase) ||
+            messageType.Contains("action", StringComparison.OrdinalIgnoreCase) ||
+            messageType.Contains("command", StringComparison.OrdinalIgnoreCase);
+        return message.IsComplete == true &&
+            !isToolEvent &&
+            !string.Equals(message.Author?.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(message.Text);
+    }
+
     private static bool IsProgressOrDirection(string? text)
     {
         var normalized = (text ?? string.Empty).ToLowerInvariant().Trim();
@@ -428,10 +469,11 @@ public sealed class SreAgentClient
         string? MessageType,
         bool? IsComplete,
         Approval? Approval,
-        UserQuestion? UserQuestion,
-        [property: System.Text.Json.Serialization.JsonExtensionData]
-        Dictionary<string, JsonElement>? AdditionalData = null)
+        UserQuestion? UserQuestion)
     {
+        [System.Text.Json.Serialization.JsonExtensionData]
+        public Dictionary<string, JsonElement>? AdditionalData { get; init; }
+
         public JsonElement RawData => JsonSerializer.SerializeToElement(AdditionalData ?? [], JsonOptions);
     }
     private sealed record Approval(string? Id, string? Description, string? Status);

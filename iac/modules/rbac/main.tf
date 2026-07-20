@@ -41,16 +41,18 @@ locals {
   ]
 
   # Cartesian product of (managed RG) x (role) keyed for for_each stability.
-  rg_role_assignments = {
+  rg_role_assignments = var.manage_identity_rbac ? {
     for pair in setproduct(var.managed_resource_group_ids, local.reader_roles) :
     "${pair[0]}|${pair[1]}" => {
       scope = pair[0]
       role  = pair[1]
     }
-  }
+  } : {}
 }
 
 resource "azurerm_role_assignment" "agent_subscription_reader" {
+  count = var.manage_identity_rbac ? 1 : 0
+
   scope                = "/subscriptions/${var.subscription_id}"
   role_definition_name = "Reader"
   principal_id         = var.agent_principal_id
