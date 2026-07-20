@@ -1,0 +1,19 @@
+# Internal Changelog
+
+Append-only internal history of implementation and infrastructure changes, newest entry first.
+
+### 2026-07-20 — Bot display name
+
+- Set the Azure Bot Service and Teams app display name to `SRE-Agent-Bot` while retaining the stable Azure resource name.
+- Wired `bot_display_name` into the AzureRM Bot resource so future Terraform applies preserve the user-visible name.
+
+### 2026-07-20 — Teams bridge, conversation memory, and resilient progress reporting
+
+- Provisioned the Azure SRE Agent, managed identities, monitoring, subscription-wide Reader assignment, Azure Bot Service Teams channel, Flex Consumption Function App, and bridge storage with Terraform.
+- Added the .NET 8 isolated Bot Framework bridge with queued investigations, proactive replies, persistent Teams-to-SRE thread mapping, and `/start` context reset.
+- Added stable SRE polling, automatic continuation past progress-only responses, a 10-minute investigation timeout, and 24,000-character Teams response truncation.
+- Changed completion detection to wait for the SRE messages envelope to become `Idle`; message-level `isComplete` is not sufficient because progress and reasoning events also use it.
+- Added best-effort progress and tool-event streaming while isolating parser and proactive-message failures from final investigation delivery.
+- Suppressed internal reasoning, normalized smart apostrophes in progress detection, preferred concise tool descriptions, and prevented successful tool calls from being reported as warnings.
+- Added explicit AKS kubectl authorization warnings for cancelled executions with forbidden kubeconfig output and required delegated scopes, with warning deduplication and final-response aggregation.
+- Added the Teams manifest for personal, team, and group-chat scopes with branded icons and `/start` command metadata.

@@ -10,8 +10,8 @@
     "termsOfUseUrl": "https://www.microsoft.com/servicesagreement"
   },
   "name": {
-    "short": "SRE Agent",
-    "full": "Azure SRE Agent"
+    "short": "SRE-Agent-Bot",
+    "full": "SRE-Agent-Bot"
   },
   "description": {
     "short": "Investigate Azure reliability issues from Teams.",

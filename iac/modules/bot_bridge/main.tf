@@ -129,6 +129,7 @@ resource "azurerm_function_app_flex_consumption" "func" {
 # ---------------------------------------------------------------------------
 resource "azurerm_bot_service_azure_bot" "bot" {
   name                    = local.bot_name
+  display_name            = var.bot_display_name
   resource_group_name     = var.resource_group_name
   location                = "global"
   microsoft_app_id        = azurerm_user_assigned_identity.func.client_id

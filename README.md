@@ -17,7 +17,7 @@ conversation. The solution ships as Infrastructure-as-Code (Terraform) plus a
 - [Architecture](#architecture)
 - [Request flow](#request-flow)
 - [Resource inventory](#resource-inventory)
-- [Repository layout](#repository-layout)
+- [Project structure](#project-structure)
 - [Prerequisites](#prerequisites)
 - [Deploy](#deploy)
   - [1. Provision infrastructure (Terraform)](#1-provision-infrastructure-terraform)
@@ -104,7 +104,7 @@ flowchart TB
     BOT -->|posts findings| U
 
     UAMI -. bot identity .-> BOT
-    UAMI -. token (aud azuresre.dev) .-> WORK
+    UAMI -. SRE data-plane token .-> WORK
     AGENT -->|read-only investigation| RES
     FUNC --> APPI
     AGENT --> APPI
@@ -140,9 +140,10 @@ sequenceDiagram
     else follow-up
         W->>S: POST api/v1/threads/{id}/messages
     end
-    loop poll until stable / complete (<= 10 min)
-        W->>S: GET thread + messages
-        S-->>W: messages (progress / question / final)
+    loop poll until envelope state is Idle and stable (<= 10 min)
+      W->>S: GET messages
+      S-->>W: envelope state + progress / tool / question / final messages
+      W-->>U: proactive progress or permission warning
     end
     W->>T: upsert Teams thread ↔ SRE thread
     W->>B: ContinueConversation (proactive)
@@ -152,13 +153,24 @@ sequenceDiagram
 Notes on the worker's control loop (see
 [app/Services/SreAgentClient.cs](app/Services/SreAgentClient.cs)):
 
-- Polls the thread until a message is **stable across 4 consecutive polls** and
-  the thread reports `IsComplete`, guarding against partial/streaming replies.
+- Polls until the messages envelope reports **`state = Idle`** and the final
+  response is stable across 4 consecutive polls. Message-level `isComplete`
+  cannot be used alone because SRE progress, reasoning, and tool events also set
+  it to `true`.
+- Streams user-facing progress and concise tool status as separate proactive
+  Teams activities. Internal `Reasoning` events are suppressed. This is event
+  streaming, not token-by-token editing of a single Teams message.
 - Auto-nudges the agent past **progress-only or "do you want me to…" replies**
   (up to 20 follow-ups) so a single `@mention` yields a complete answer without
   the user having to keep prompting.
 - Surfaces **pending approvals / questions** as `needs-input` rather than
   hanging.
+- Detects permission failures embedded in tool payloads, including AKS kubectl
+  events that report `Cancelled`, `error: null`, forbidden kubeconfig output,
+  and required delegated scopes. Distinct warnings are streamed once and also
+  included in the final answer.
+- Treats progress parsing and proactive delivery as best-effort so they cannot
+  prevent the final investigation response.
 - Hard **10-minute timeout** per investigation; the queue/host timeout is 15 min.
 
 ---
@@ -183,27 +195,43 @@ All resources are deployed into a single resource group (default
 
 ---
 
-## Repository layout
+## Project structure
 
-```
+```text
 .
-├── app/                        # .NET 8 isolated Azure Functions bridge
-│   ├── Bot/                    # Bot Framework adapter + activity handler
-│   ├── Functions/              # Messages (HTTP), ProcessInvestigation (queue), Health
-│   ├── Models/                 # InvestigationJob / InvestigationResult records
-│   ├── Services/               # SreAgentClient, InvestigationQueue, ThreadMapStore
-│   ├── Program.cs              # DI + host wiring
-│   ├── host.json               # Functions host config (15-min timeout, queue tuning)
+├── AGENT.md                   # Internal architecture, decisions, and conventions
+├── CHANGELOG.md               # Internal append-only change history
+├── README.md                  # Public setup and usage documentation
+├── app/                       # .NET 8 isolated Azure Functions bridge
+│   ├── Bot/                   # Bot Framework adapter and activity handler
+│   ├── Functions/             # HTTP, queue worker, and health functions
+│   ├── Models/                # Queue, result, and progress records
+│   ├── Services/              # SRE client, queue, and thread map
+│   ├── Program.cs             # Host and dependency injection setup
+│   ├── SreAgentTeamsBridge.csproj
+│   ├── host.json              # Function timeout and queue settings
 │   └── local.settings.json.sample
-├── iac/                        # Terraform (root + modules)
-│   ├── main.tf variables.tf outputs.tf providers.tf
+├── iac/                       # Terraform root module
+│   ├── modules/
+│   │   ├── bot_bridge/        # Identity, storage, Function App, Bot, Teams channel
+│   │   ├── identity/          # SRE Agent user-assigned identity
+│   │   ├── monitoring/        # Log Analytics and Application Insights
+│   │   ├── rbac/              # Agent, bridge, and user role assignments
+│   │   └── sre_agent/         # Microsoft.App/agents preview resource
+│   ├── main.tf
+│   ├── outputs.tf
+│   ├── providers.tf
 │   ├── terraform.tfvars.example
-│   └── modules/{identity,monitoring,sre_agent,rbac,bot_bridge}
-└── teams-app/                  # Teams app package
-    ├── manifest.template.json  # __BOT_APP_ID__ placeholder
-    ├── color.png / outline.png # required icons
-    └── assets/                 # icon sources (svg)
+│   └── variables.tf
+└── teams-app/                 # Teams app package sources
+    ├── assets/                # SVG icon sources
+    ├── color.png
+    ├── manifest.template.json
+    └── outline.png
 ```
+
+Generated and local-only files such as Terraform state, `terraform.tfvars`,
+build output, `teams-app/manifest.json`, and the Teams ZIP are git-ignored.
 
 ---
 
@@ -233,8 +261,9 @@ terraform init
 terraform apply
 ```
 
-Fill in at least `subscription_id` and (optionally) `managed_resource_group_ids`
-— the resource groups you want the agent to be able to read. Capture the
+Fill in at least `subscription_id`. Add `managed_resource_group_ids` for target
+resource groups that need specialized data-plane roles such as AKS Cluster User,
+Monitoring Reader, and Log Analytics Reader. Capture the
 outputs you'll need next:
 
 ```bash
@@ -301,7 +330,7 @@ to a channel or chat, then `@mention` it.
 | `action_mode` | `ReadOnly` | `ReadOnly` \| `Review` \| `Automatic`. |
 | `access_level` | `Low` | `Low` \| `High`. |
 | `deploy_teams_bridge` | `true` | Toggle the Bot + Function + Storage bridge. |
-| `bot_display_name` | `SRE Agent Teams Bot` | Azure Bot display name. |
+| `bot_display_name` | `SRE-Agent-Bot` | User-visible Azure Bot and Teams display name. |
 | `bot_sku` | `F0` | `F0` (free) \| `S1`. |
 | `log_analytics_retention_days` | `30` | Workspace retention. |
 
@@ -340,9 +369,10 @@ thread, preserving context.
   agent surfaces findings and recommendations but takes no action.
 - **No secrets / no app registration** — the bot and the data-plane caller both
   use a User-Assigned Managed Identity. There is no client secret to rotate.
-- **Least-privilege RBAC** — the agent identity gets subscription `Reader` plus
-  `Monitoring Reader`, `Log Analytics Reader`, and `AKS Cluster User` only on the
-  resource groups you list in `managed_resource_group_ids`. The bridge identity
+- **Least-privilege RBAC** — a newly created agent identity gets subscription
+  `Reader`. It also gets `Reader`, `Monitoring Reader`, `Log Analytics Reader`,
+  and `Azure Kubernetes Service Cluster User Role` on each resource group in
+  `managed_resource_group_ids`. The bridge identity
   gets *SRE Agent Standard User* on the agent and data roles only on its own
   storage account.
 - **Access gating** — grant an Entra security group via `approved_group_object_id`
@@ -374,9 +404,12 @@ The dominant variable cost is **SRE Agent unit consumption**, capped by
 | --- | --- |
 | Bot never replies in Teams | Confirm the Function code is deployed (`/api/health` returns `ready`) and the manifest `botId` matches `bot_app_id`. |
 | `SRE_AGENT_ENDPOINT must be an HTTPS URL under *.azuresre.ai` | App setting missing/incorrect — re-check Terraform outputs. |
-| `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token audience is wrong (should be `https://azuresre.dev`). Allow a few minutes for role propagation. |
+| `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token scope is wrong (the bridge uses `59f0a04a-b322-4310-adc9-39ac41e9631e/.default`). Allow a few minutes for role propagation. |
 | "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
 | Investigation times out | Complex investigations may exceed the 10-minute cap; re-run or split the question. |
+| Teams shows progress but no portal-style **Grant permissions** button | Teams receives text activities, not the SRE portal's interactive OBO control. Grant the SRE Agent identity the required Azure role, then retry. |
+| Workload-health checks report forbidden kubeconfig access | Subscription `Reader` does not include AKS `listClusterUserCredential`. Add the cluster's resource group to `managed_resource_group_ids` and apply Terraform, or grant the agent identity `Azure Kubernetes Service Cluster User Role` at the cluster/resource-group scope. The cluster may also require Kubernetes/Azure RBAC authorization for the requested read operations. |
+| A tool needs delegated scopes | Teams reports the affected cluster and `requiredScopes`, but cannot complete the portal's on-behalf-of consent flow. Use the SRE portal to grant delegated permission or grant the managed identity equivalent persistent RBAC. |
 | Teams upload blocked | Custom app upload disabled in tenant — ask a Teams admin to approve/publish. |
 
 Logs: **Application Insights** (transaction search / live metrics) attached to
@@ -409,4 +442,8 @@ if published).
   (`Microsoft.App/agents@2025-05-01-preview`) with schema validation disabled —
   re-verify the body after API upgrades.
 - One investigation runs at a time per conversation (queue `batchSize = 1`).
+- Progress appears as separate proactive Teams messages; Teams does not receive
+  the SRE portal's token stream or interactive approval cards.
+- Portal-only OBO permission prompts cannot be completed inside Teams. The
+  bridge surfaces their required scopes as text warnings instead.
 - Responses longer than 24k characters are truncated in the Teams reply.

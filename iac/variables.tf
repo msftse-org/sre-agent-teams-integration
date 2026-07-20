@@ -198,7 +198,7 @@ variable "deploy_teams_bridge" {
 variable "bot_display_name" {
   type        = string
   description = "Display name of the Azure Bot / Teams app."
-  default     = "SRE Agent Teams Bot"
+  default     = "SRE-Agent-Bot"
 }
 
 variable "bot_sku" {
