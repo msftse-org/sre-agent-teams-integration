@@ -2,6 +2,18 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-21 — Distribution-list alert authorization
+
+- Added transitive Entra group and distribution-list membership authorization for `/subscribe-alerts` and `/unsubscribe-alerts`.
+- Added conditional managed-identity Graph permissions using least-privileged `User.ReadBasic.All` and `GroupMember.Read.All` application roles.
+- Added fail-closed Graph handling, 20-group request batching, GUID validation, configuration samples, and focused authorization tests.
+
+### 2026-07-21 — Dynamic subscription-wide coverage
+
+- Added `manage_all_resource_groups` to discover current resource groups without maintaining a Terraform list.
+- Changed all-RG alert routing to subscription scope so future resource groups are covered automatically.
+- Assigned specialized read-only investigation roles at subscription scope in all-RG mode while retaining explicit per-RG mode.
+
 ### 2026-07-20 — Alert-driven SRE investigations
 
 - Added Function-key-protected Azure Monitor common-schema ingestion with Sev0–Sev2 filtering, lifecycle deduplication, and Fired/Resolved handling.

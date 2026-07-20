@@ -19,6 +19,7 @@
     "ALERT_MAX_CONCURRENT_INVESTIGATIONS": "3",
     "ALERT_RETENTION_DAYS": "30",
     "ALERT_CLEANUP_SCHEDULE": "0 0 2 * * *",
-    "ALERT_SUBSCRIBER_AAD_OBJECT_IDS": "<authorized-user-object-id>"
+    "ALERT_SUBSCRIBER_AAD_OBJECT_IDS": "<authorized-user-object-id>",
+    "ALERT_SUBSCRIBER_AAD_GROUP_IDS": "<authorized-group-or-dl-object-id>"
   }
 }

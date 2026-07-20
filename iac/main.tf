@@ -1,8 +1,28 @@
 data "azurerm_client_config" "current" {}
 
+data "azapi_resource_list" "managed_resource_groups" {
+  count = var.manage_all_resource_groups ? 1 : 0
+
+  type      = "Microsoft.Resources/resourceGroups@2024-03-01"
+  parent_id = "/subscriptions/${var.subscription_id}"
+  response_export_values = {
+    ids = "value[].id"
+  }
+}
+
 locals {
   resource_group_name = var.create_resource_group ? azurerm_resource_group.this[0].name : data.azurerm_resource_group.existing[0].name
   resource_group_id   = var.create_resource_group ? azurerm_resource_group.this[0].id : data.azurerm_resource_group.existing[0].id
+  discovered_resource_group_ids = var.manage_all_resource_groups ? [
+    for resource_group_id in data.azapi_resource_list.managed_resource_groups[0].output.ids : resource_group_id
+  ] : []
+  effective_managed_resource_group_ids = sort(distinct(concat(
+    var.managed_resource_group_ids,
+    local.discovered_resource_group_ids,
+  )))
+  alert_scope_resource_ids = var.manage_all_resource_groups ? [
+    "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  ] : local.effective_managed_resource_group_ids
 }
 
 resource "azurerm_resource_group" "this" {
@@ -54,8 +74,9 @@ module "rbac" {
 
   agent_principal_id         = try(module.identity[0].principal_id, null)
   manage_identity_rbac       = var.create_sre_agent
+  manage_all_resource_groups = var.manage_all_resource_groups
   subscription_id            = data.azurerm_client_config.current.subscription_id
-  managed_resource_group_ids = var.managed_resource_group_ids
+  managed_resource_group_ids = local.effective_managed_resource_group_ids
   agent_id                   = module.sre_agent.id
   approved_group_object_id   = var.approved_group_object_id
 }
@@ -70,7 +91,7 @@ module "sre_agent" {
   resource_group_id          = local.resource_group_id
   location                   = var.location
   identity_id                = try(module.identity[0].id, null)
-  managed_resource_group_ids = var.managed_resource_group_ids
+  managed_resource_group_ids = local.effective_managed_resource_group_ids
   action_mode                = var.action_mode
   access_level               = var.access_level
   default_model_provider     = var.default_model_provider
@@ -100,11 +121,12 @@ module "bot_bridge" {
   bot_sku          = var.bot_sku
 
   enable_alert_investigations         = var.enable_alert_investigations
-  alert_scope_resource_ids            = var.managed_resource_group_ids
+  alert_scope_resource_ids            = local.alert_scope_resource_ids
   alert_severities                    = var.alert_severities
   alert_max_concurrent_investigations = var.alert_max_concurrent_investigations
   alert_retention_days                = var.alert_retention_days
   alert_subscriber_aad_object_ids     = var.alert_subscriber_aad_object_ids
+  alert_subscriber_aad_group_ids      = var.alert_subscriber_aad_group_ids
 
   sre_agent_id                           = module.sre_agent.id
   sre_agent_endpoint                     = module.sre_agent.agent_endpoint

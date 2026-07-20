@@ -117,8 +117,14 @@ variable "existing_log_analytics_workspace_id" {
 
 variable "managed_resource_group_ids" {
   type        = list(string)
-  description = "Resource group IDs the agent is allowed to read/investigate (e.g. the RG containing your AKS cluster). The agent's managed identity gets read-only roles on each."
+  description = "Additional resource group IDs the agent is allowed to read/investigate. These are combined with dynamically discovered groups when manage_all_resource_groups is true."
   default     = []
+}
+
+variable "manage_all_resource_groups" {
+  type        = bool
+  description = "Discover every resource group in the subscription for the SRE Agent and route alerts at subscription scope. Specialized read-only roles are inherited from the subscription."
+  default     = false
 }
 
 variable "approved_group_object_id" {
@@ -218,8 +224,8 @@ variable "enable_alert_investigations" {
   default     = false
 
   validation {
-    condition     = !var.enable_alert_investigations || length(var.managed_resource_group_ids) > 0
-    error_message = "managed_resource_group_ids must contain at least one scope when enable_alert_investigations is true."
+    condition     = !var.enable_alert_investigations || var.manage_all_resource_groups || length(var.managed_resource_group_ids) > 0
+    error_message = "Set manage_all_resource_groups to true or provide at least one managed_resource_group_ids scope when enable_alert_investigations is true."
   }
 }
 
@@ -262,8 +268,24 @@ variable "alert_subscriber_aad_object_ids" {
   default     = []
 
   validation {
-    condition     = !var.enable_alert_investigations || length(var.alert_subscriber_aad_object_ids) > 0
-    error_message = "At least one alert_subscriber_aad_object_ids entry is required when enable_alert_investigations is true."
+    condition     = !var.enable_alert_investigations || length(var.alert_subscriber_aad_object_ids) > 0 || length(var.alert_subscriber_aad_group_ids) > 0
+    error_message = "At least one alert_subscriber_aad_object_ids or alert_subscriber_aad_group_ids entry is required when enable_alert_investigations is true."
+  }
+
+  validation {
+    condition     = alltrue([for object_id in var.alert_subscriber_aad_object_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", object_id))])
+    error_message = "Every alert_subscriber_aad_object_ids entry must be a valid Entra user object ID GUID."
+  }
+}
+
+variable "alert_subscriber_aad_group_ids" {
+  type        = list(string)
+  description = "Entra group or distribution-list object IDs whose transitive user members may register or remove the Teams alert destination."
+  default     = []
+
+  validation {
+    condition     = alltrue([for group_id in var.alert_subscriber_aad_group_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", group_id))])
+    error_message = "Every alert_subscriber_aad_group_ids entry must be a valid Entra group object ID GUID."
   }
 }
 

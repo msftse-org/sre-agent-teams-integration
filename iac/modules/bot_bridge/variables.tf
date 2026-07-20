@@ -114,3 +114,9 @@ variable "alert_subscriber_aad_object_ids" {
   description = "Entra user object IDs authorized to register or remove the Teams alert destination."
   default     = []
 }
+
+variable "alert_subscriber_aad_group_ids" {
+  type        = list(string)
+  description = "Entra group or distribution-list object IDs whose transitive user members may register or remove the Teams alert destination."
+  default     = []
+}

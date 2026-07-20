@@ -135,8 +135,9 @@ Notes on the worker's control loop (see
 ## Automatic alert investigations
 
 When enabled, an Azure Monitor alert processing rule adds a Function-backed
-Action Group to matching alerts in `managed_resource_group_ids`. The Action
-Group sends the common alert schema to `/api/alerts`; Fired events are
+Action Group to matching alerts across the subscription in all-RG mode, or in
+the explicit `managed_resource_group_ids` scopes. The Action Group sends the
+common alert schema to `/api/alerts`; Fired events are
 deduplicated and queued for SRE investigation, while Resolved events update the
 registered Teams conversation without starting another investigation.
 
@@ -148,12 +149,39 @@ three-slot lease by default, so an alert storm cannot start unbounded agent work
 Enable the flow in `terraform.tfvars`:
 
 ```hcl
+manage_all_resource_groups  = true
 enable_alert_investigations = true
 alert_severities            = ["Sev0", "Sev1", "Sev2"]
 alert_subscriber_aad_object_ids = [
   "<entra-user-object-id-authorized-to-register-the-channel>",
 ]
+alert_subscriber_aad_group_ids = [
+  "<entra-group-or-distribution-list-object-id>",
+]
 ```
+
+Either list may be empty, but at least one user or group/DL ID is required when
+alert investigations are enabled. Group membership checks are transitive and
+support groups provisioned in Microsoft Entra ID. Find a mail-enabled group or
+distribution-list object ID with:
+
+```bash
+az ad group list \
+  --filter "mail eq 'sre-alert-admins@contoso.com'" \
+  --query '[0].id' \
+  --output tsv
+```
+
+Exchange dynamic distribution groups or lists that are not represented as an
+Entra group with resolvable membership cannot be used.
+
+With `manage_all_resource_groups = true`, Terraform discovers every current
+resource group for the SRE Agent knowledge graph. The alert processing rule and
+specialized read-only RBAC use subscription scope, so alerts and permissions
+also cover resource groups created later. Run `terraform apply` again after
+creating resource groups to add them to the agent's explicit knowledge-graph
+inventory. Keep the option `false` and populate `managed_resource_group_ids`
+when only selected groups should be investigated.
 
 After applying Terraform, deploying the Function code, and installing Teams app
 package `1.0.5` or newer, run this once in the destination conversation:
@@ -261,10 +289,9 @@ terraform init
 terraform apply
 ```
 
-Fill in at least `subscription_id`. Add `managed_resource_group_ids` for target
-resource groups that need specialized data-plane roles such as AKS Cluster User,
-Monitoring Reader, and Log Analytics Reader. Capture the
-outputs you'll need next:
+Fill in at least `subscription_id`. Set `manage_all_resource_groups = true` for
+dynamic subscription-wide coverage, or add selected IDs to
+`managed_resource_group_ids`. Capture the outputs you'll need next:
 
 ```bash
 terraform output -raw function_app_name
@@ -326,6 +353,7 @@ to a channel or chat, then `@mention` it.
 | `name_prefix` | `sreagent` | 3–12 lowercase alphanumerics for resource names. |
 | `agent_name` | `sre-agent-teams` | SRE Agent resource name. |
 | `managed_resource_group_ids` | `[]` | RG IDs the agent may read/investigate. |
+| `manage_all_resource_groups` | `false` | Discover all current RGs and use subscription-scoped alert routing and inherited read-only roles. |
 | `approved_group_object_id` | `""` | Entra group granted *SRE Agent Standard User*. |
 | `action_mode` | `ReadOnly` | `ReadOnly` \| `Review` \| `Automatic`. |
 | `access_level` | `Low` | `Low` \| `High`. |
@@ -338,6 +366,7 @@ to a channel or chat, then `@mention` it.
 | `alert_max_concurrent_investigations` | `3` | Global alert-investigation lease slots. |
 | `alert_retention_days` | `30` | Alert event, deduplication, and SRE thread metadata retention. |
 | `alert_subscriber_aad_object_ids` | `[]` | Entra users allowed to register the Teams alert destination. |
+| `alert_subscriber_aad_group_ids` | `[]` | Entra groups or DLs whose transitive user members may register the destination. |
 
 ### Function app settings (set by Terraform)
 
@@ -356,6 +385,7 @@ to a channel or chat, then `@mention` it.
 | `ALERT_MAX_CONCURRENT_INVESTIGATIONS` | Distributed alert investigation limit. |
 | `ALERT_RETENTION_DAYS` | Incident metadata retention. |
 | `ALERT_SUBSCRIBER_AAD_OBJECT_IDS` | Users authorized to change the destination. |
+| `ALERT_SUBSCRIBER_AAD_GROUP_IDS` | Entra group or DL IDs used for transitive membership authorization. |
 | `AzureWebJobsStorage` | Storage connection string (queue + table + host state). |
 
 ---
@@ -384,10 +414,17 @@ thread, preserving context.
   use a User-Assigned Managed Identity. The Action Group uses a Function host
   key because Azure Function actions do not support managed identity; Terraform
   treats the generated key as sensitive state.
+- **Least-privileged group lookup** — when group/DL authorization is configured,
+  Terraform grants the bridge identity Microsoft Graph application roles
+  `User.ReadBasic.All` and `GroupMember.Read.All`. Graph failures fail closed;
+  they never authorize the caller by default. Creating these assignments
+  requires an identity allowed to grant Microsoft Graph application roles.
 - **Least-privilege RBAC** — a newly created agent identity gets subscription
   `Reader`. It also gets `Reader`, `Monitoring Reader`, `Log Analytics Reader`,
   and `Azure Kubernetes Service Cluster User Role` on each resource group in
-  `managed_resource_group_ids`. The bridge identity
+  `managed_resource_group_ids`. In all-RG mode, the specialized roles are
+  assigned once at subscription scope and inherited by every resource group.
+  The bridge identity
   gets *SRE Agent Standard User* on the agent and data roles only on its own
   storage account.
 - **Access gating** — grant an Entra security group via `approved_group_object_id`
@@ -424,11 +461,11 @@ The dominant variable cost is **SRE Agent unit consumption**, capped by
 | `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token scope is wrong (the bridge uses `59f0a04a-b322-4310-adc9-39ac41e9631e/.default`). Allow a few minutes for role propagation. |
 | "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
 | Investigation times out | Complex investigations may exceed the 10-minute cap; re-run or split the question. |
-| Alert fires but Teams receives nothing | Confirm `enable_alert_investigations=true`, deploy the latest Function code, and run `/subscribe-alerts` as an object ID listed in `alert_subscriber_aad_object_ids`. |
-| `/subscribe-alerts` says unauthorized | Add the caller's Entra user object ID to `alert_subscriber_aad_object_ids` and apply Terraform. |
+| Alert fires but Teams receives nothing | Confirm `enable_alert_investigations=true`, deploy the latest Function code, and run `/subscribe-alerts` as an authorized user or group/DL member. |
+| `/subscribe-alerts` says unauthorized | Add the caller's user ID to `alert_subscriber_aad_object_ids` or an Entra group/DL ID to `alert_subscriber_aad_group_ids`, apply Terraform, and deploy the Function. Check Graph authorization errors in Application Insights. |
 | Duplicate alerts do not start another investigation | Expected: Action Group retries are deduplicated by alert ID, condition, and lifecycle timestamps. |
 | Teams shows progress but no portal-style **Grant permissions** button | Teams receives text activities, not the SRE portal's interactive OBO control. Grant the SRE Agent identity the required Azure role, then retry. |
-| Workload-health checks report forbidden kubeconfig access | Subscription `Reader` does not include AKS `listClusterUserCredential`. Add the cluster's resource group to `managed_resource_group_ids` and apply Terraform, or grant the agent identity `Azure Kubernetes Service Cluster User Role` at the cluster/resource-group scope. The cluster may also require Kubernetes/Azure RBAC authorization for the requested read operations. |
+| Workload-health checks report forbidden kubeconfig access | Subscription `Reader` does not include AKS `listClusterUserCredential`. Enable `manage_all_resource_groups`, add the cluster RG to `managed_resource_group_ids`, or grant `Azure Kubernetes Service Cluster User Role` at a containing scope. The cluster may also require Kubernetes/Azure RBAC authorization for the requested read operations. |
 | A tool needs delegated scopes | Teams reports the affected cluster and `requiredScopes`, but cannot complete the portal's on-behalf-of consent flow. Use the SRE portal to grant delegated permission or grant the managed identity equivalent persistent RBAC. |
 | Teams upload blocked | Custom app upload disabled in tenant — ask a Teams admin to approve/publish. |
 

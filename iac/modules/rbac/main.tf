@@ -10,6 +10,12 @@ variable "manage_identity_rbac" {
   default     = true
 }
 
+variable "manage_all_resource_groups" {
+  type        = bool
+  description = "Whether specialized read-only roles are assigned at subscription scope for inheritance by every resource group."
+  default     = false
+}
+
 variable "subscription_id" {
   type        = string
   description = "Subscription ID where the agent receives the Reader role."
@@ -41,7 +47,13 @@ locals {
   ]
 
   # Cartesian product of (managed RG) x (role) keyed for for_each stability.
-  rg_role_assignments = var.manage_identity_rbac ? {
+  subscription_diagnostic_roles = var.manage_identity_rbac && var.manage_all_resource_groups ? toset([
+    "Monitoring Reader",
+    "Log Analytics Reader",
+    "Azure Kubernetes Service Cluster User Role",
+  ]) : toset([])
+
+  rg_role_assignments = var.manage_identity_rbac && !var.manage_all_resource_groups ? {
     for pair in setproduct(var.managed_resource_group_ids, local.reader_roles) :
     "${pair[0]}|${pair[1]}" => {
       scope = pair[0]
@@ -55,6 +67,15 @@ resource "azurerm_role_assignment" "agent_subscription_reader" {
 
   scope                = "/subscriptions/${var.subscription_id}"
   role_definition_name = "Reader"
+  principal_id         = var.agent_principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "agent_subscription_diagnostic_roles" {
+  for_each = local.subscription_diagnostic_roles
+
+  scope                = "/subscriptions/${var.subscription_id}"
+  role_definition_name = each.value
   principal_id         = var.agent_principal_id
   principal_type       = "ServicePrincipal"
 }

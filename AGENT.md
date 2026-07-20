@@ -65,7 +65,9 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 - Use a user-assigned managed identity for both Bot Service and SRE data-plane calls; do not create a client secret or separate app registration.
 - Keep long-running work on a queue-triggered Function and use proactive Bot Framework messages for progress and final replies.
 - Route Azure Monitor alerts through a common-schema Action Group and a scoped alert processing rule; do not create or mutate alert rules.
-- Require an allowlisted Entra user to register one proactive Teams destination with `/subscribe-alerts`.
+- In all-RG mode, discover current resource groups for the SRE knowledge graph while using subscription scope for alert routing and inherited diagnostic RBAC. This covers future RG alerts immediately; rerunning Terraform refreshes the knowledge-graph inventory.
+- Require an allowlisted Entra user or transitive member of a configured Entra group/DL to register one proactive Teams destination with `/subscribe-alerts`.
+- Check group membership through Microsoft Graph in batches of 20 using the bridge UAMI and least-privileged `User.ReadBasic.All` plus `GroupMember.Read.All`; fail closed on Graph errors.
 - Deduplicate Action Group retries and use one SRE thread per Azure alert ID. Resolved events notify Teams without starting a second investigation.
 - Bound alert-triggered agent calls with three Table Storage lease slots and retain incident metadata for 30 days.
 - Reuse SRE threads per Teams conversation; `/start` deletes the mapping and starts fresh context.
@@ -80,10 +82,11 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 
 | Principal | Scope | Roles |
 | --- | --- | --- |
-| New SRE Agent identity | Subscription | `Reader` |
-| New SRE Agent identity | Each `managed_resource_group_ids` entry | `Reader`, `Monitoring Reader`, `Log Analytics Reader`, `Azure Kubernetes Service Cluster User Role` |
+| New SRE Agent identity | Subscription | `Reader`; in all-RG mode also `Monitoring Reader`, `Log Analytics Reader`, `Azure Kubernetes Service Cluster User Role` |
+| New SRE Agent identity | Each explicit `managed_resource_group_ids` entry | Specialized read-only roles when all-RG mode is disabled |
 | Bridge identity | SRE Agent resource | `SRE Agent Standard User` |
 | Bridge identity | Bridge storage account | `Storage Table Data Contributor`, `Storage Blob Data Contributor` |
+| Bridge identity | Microsoft Graph | `User.ReadBasic.All`, `GroupMember.Read.All` only when group/DL authorization is configured |
 | Optional approved Entra group | SRE Agent resource | `SRE Agent Standard User` |
 
 Subscription Reader supports ARM discovery but does not grant the AKS `listClusterUserCredential` action. Workload-level kubectl checks require `Azure Kubernetes Service Cluster User Role` at the affected cluster or a containing resource group, plus any in-cluster authorization required by that cluster's RBAC mode.
@@ -96,6 +99,7 @@ Subscription Reader supports ARM discovery but does not grant the AKS `listClust
 - Queue concurrency: one message at a time per Function host (`batchSize = 1`).
 - Alert concurrency: three distributed Table Storage lease slots by default.
 - Default SRE posture: `action_mode = ReadOnly`, `access_level = Low`.
+- Subscription-wide discovery: opt in with `manage_all_resource_groups = true`; explicit RG IDs remain supported.
 - Every Terraform-created resource inherits `SecurityControl=Ignore` from the default tags.
 
 ## Conventions

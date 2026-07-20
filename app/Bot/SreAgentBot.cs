@@ -11,7 +11,7 @@ public sealed class SreAgentBot(
     InvestigationQueue queue,
     ThreadMapStore threadMap,
     IAlertDestinationStore alertDestinations,
-    IConfiguration configuration,
+    IAlertSubscriberAuthorizer alertSubscriberAuthorizer,
     ILogger<SreAgentBot> logger) : ActivityHandler
 {
     protected override async Task OnMessageActivityAsync(
@@ -69,10 +69,8 @@ public sealed class SreAgentBot(
         string command,
         CancellationToken cancellationToken)
     {
-        var userId = turnContext.Activity.From?.AadObjectId ?? turnContext.Activity.From?.Id;
-        var authorizedUsers = (configuration["ALERT_SUBSCRIBER_AAD_OBJECT_IDS"] ?? string.Empty)
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (userId is null || !authorizedUsers.Contains(userId, StringComparer.OrdinalIgnoreCase))
+        var userId = turnContext.Activity.From?.AadObjectId;
+        if (!await alertSubscriberAuthorizer.IsAuthorizedAsync(userId, cancellationToken))
         {
             await turnContext.SendActivityAsync(
                 "You are not authorized to change the automated alert destination.",

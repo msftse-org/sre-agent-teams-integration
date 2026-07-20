@@ -1,3 +1,5 @@
+using Azure.Core;
+using Azure.Identity;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Bot.Builder;
 using Microsoft.Bot.Builder.Integration.AspNet.Core;
@@ -15,6 +17,15 @@ var host = new HostBuilder()
         services.AddApplicationInsightsTelemetryWorkerService();
         services.ConfigureFunctionsApplicationInsights();
         services.AddHttpClient<SreAgentClient>();
+        services.AddSingleton<TokenCredential>(provider =>
+        {
+            var configuration = provider.GetRequiredService<IConfiguration>();
+            return new DefaultAzureCredential(new DefaultAzureCredentialOptions
+            {
+                ManagedIdentityClientId = configuration["SRE_AGENT_MI_CLIENT_ID"]
+            });
+        });
+        services.AddHttpClient<IAlertSubscriberAuthorizer, AlertSubscriberAuthorizer>();
 
         services.AddSingleton<BotFrameworkAuthentication, ConfigurationBotFrameworkAuthentication>();
         services.AddSingleton<CloudAdapter, AdapterWithErrorHandler>();

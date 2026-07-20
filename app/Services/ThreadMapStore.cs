@@ -10,7 +10,9 @@ namespace SreAgentTeamsBridge.Services;
 public sealed class ThreadMapStore
 {
     private const string PartitionKey = "teams-conversations";
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(10);
     private readonly TableClient _table;
+    private readonly TimeSpan _idleTimeout;
 
     public ThreadMapStore(IConfiguration configuration)
     {
@@ -18,6 +20,9 @@ public sealed class ThreadMapStore
             ?? throw new InvalidOperationException("AzureWebJobsStorage is not configured.");
         var tableName = configuration["THREAD_MAP_TABLE"] ?? "threadmap";
         _table = new TableClient(connectionString, tableName);
+        _idleTimeout = int.TryParse(configuration["THREAD_IDLE_TIMEOUT_MINUTES"], out var minutes) && minutes > 0
+            ? TimeSpan.FromMinutes(minutes)
+            : DefaultIdleTimeout;
     }
 
     public async Task<string?> GetThreadIdAsync(
@@ -30,6 +35,16 @@ public sealed class ThreadMapStore
                 PartitionKey,
                 CreateRowKey(conversationReference),
                 cancellationToken: cancellationToken);
+
+            var lastActivity = response.Value.LastActivityUtc ?? response.Value.Timestamp;
+            if (lastActivity is { } lastActivityUtc &&
+                DateTimeOffset.UtcNow - lastActivityUtc > _idleTimeout)
+            {
+                // The conversation has been idle beyond the timeout, so start a fresh SRE thread.
+                await DeleteAsync(conversationReference, cancellationToken);
+                return null;
+            }
+
             return response.Value.ThreadId;
         }
         catch (RequestFailedException exception) when (exception.Status == 404)
@@ -51,7 +66,8 @@ public sealed class ThreadMapStore
                 RowKey = CreateRowKey(conversationReference),
                 ThreadId = threadId,
                 ConversationId = conversationReference.Conversation?.Id,
-                ChannelId = conversationReference.ChannelId
+                ChannelId = conversationReference.ChannelId,
+                LastActivityUtc = DateTimeOffset.UtcNow
             },
             TableUpdateMode.Replace,
             cancellationToken);
@@ -89,5 +105,6 @@ public sealed class ThreadMapStore
         public string ThreadId { get; set; } = string.Empty;
         public string? ConversationId { get; set; }
         public string? ChannelId { get; set; }
+        public DateTimeOffset? LastActivityUtc { get; set; }
     }
 }

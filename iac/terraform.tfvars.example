@@ -8,18 +8,26 @@ create_resource_group = true
 name_prefix           = "sreagent"
 agent_name            = "sre-agent-teams"
 
-# Resource group(s) the agent may read/investigate (e.g. the RG that holds your AKS cluster).
-# Use full resource IDs.
+# Set true for subscription-wide coverage without maintaining an RG list.
+# Terraform discovers current groups for the SRE knowledge graph; subscription
+# alert scope and inherited read-only roles also cover groups created later.
+manage_all_resource_groups = false
+
+# Optional resource group(s) the agent may read/investigate. Use full resource
+# IDs. These are combined with discovery when manage_all_resource_groups = true.
 managed_resource_group_ids = [
   # "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-aks-prod",
 ]
 
 # Automatically investigate Sev0-Sev2 Azure Monitor alerts in the managed
-# resource groups. Add at least one authorized Teams subscriber object ID.
+# resource groups. Add at least one authorized Teams user or group/DL object ID.
 enable_alert_investigations = false
 alert_severities            = ["Sev0", "Sev1", "Sev2"]
 alert_subscriber_aad_object_ids = [
   # "00000000-0000-0000-0000-000000000000",
+]
+alert_subscriber_aad_group_ids = [
+  # "00000000-0000-0000-0000-000000000000", # Entra group or distribution-list object ID
 ]
 
 # Entra security group whose members may @mention / chat the agent. Empty to skip.

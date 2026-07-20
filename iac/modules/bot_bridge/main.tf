@@ -29,6 +29,23 @@ resource "azurerm_user_assigned_identity" "func" {
   tags                = var.tags
 }
 
+data "azuread_service_principal" "microsoft_graph" {
+  count = length(var.alert_subscriber_aad_group_ids) > 0 ? 1 : 0
+
+  client_id = "00000003-0000-0000-c000-000000000000"
+}
+
+resource "azuread_app_role_assignment" "func_graph_group_membership" {
+  for_each = length(var.alert_subscriber_aad_group_ids) > 0 ? toset([
+    "GroupMember.Read.All",
+    "User.ReadBasic.All",
+  ]) : toset([])
+
+  app_role_id         = data.azuread_service_principal.microsoft_graph[0].app_role_ids[each.value]
+  principal_object_id = azurerm_user_assigned_identity.func.principal_id
+  resource_object_id  = data.azuread_service_principal.microsoft_graph[0].object_id
+}
+
 # ---------------------------------------------------------------------------
 # Storage — Function App runtime + Durable Functions state + a Table that maps
 # Teams conversation threads to SRE Agent investigation threads.
@@ -127,6 +144,7 @@ resource "azurerm_function_app_flex_consumption" "func" {
     ALERT_RETENTION_DAYS                = tostring(var.alert_retention_days)
     ALERT_CLEANUP_SCHEDULE              = "0 0 2 * * *"
     ALERT_SUBSCRIBER_AAD_OBJECT_IDS     = join(",", var.alert_subscriber_aad_object_ids)
+    ALERT_SUBSCRIBER_AAD_GROUP_IDS      = join(",", var.alert_subscriber_aad_group_ids)
   }
 
   tags = var.tags
