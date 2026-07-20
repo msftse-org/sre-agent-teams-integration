@@ -33,6 +33,8 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
 │   └── variables.tf
+├── tests/                     # xUnit parser and alert-flow tests
+│   └── SreAgentTeamsBridge.Tests/
 └── teams-app/                 # Teams app package sources
     ├── assets/                # SVG icon sources
     ├── color.png
@@ -47,10 +49,13 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 | Component | Responsibility |
 | --- | --- |
 | Azure Bot Service | Receives Teams activities and authenticates them with Bot Framework. |
+| Azure Monitor Action Group | Sends common-schema Fired and Resolved events to the Function-key-protected alert ingress. |
+| Alert processing rule | Adds the SRE Action Group to configured severities under managed resource-group scopes. |
+| `AlertIngress` Function | Validates, filters, deduplicates, announces, and queues Azure Monitor alert events. |
 | `Messages` Function | Removes the bot mention and enqueues an investigation without holding the Teams HTTP request open. |
 | Storage queue | Decouples Teams acknowledgement from investigations that may run for minutes. |
 | `ProcessInvestigation` Function | Starts or continues an SRE thread, polls it, sends proactive progress, and posts the final answer. |
-| Table Storage | Maps a stable hash of the Teams channel/conversation to an SRE thread ID. |
+| Table Storage | Maps Teams conversations, alert destinations, deduplicated events, SRE alert threads, and concurrency leases. |
 | Azure SRE Agent | Performs read-only Azure investigations through its own managed identity. |
 | Application Insights | Receives Function and agent telemetry used for correlation and troubleshooting. |
 
@@ -59,6 +64,10 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 - Use a custom Bot Service and Function bridge because native Teams onboarding requires interactive OAuth that may be blocked by Conditional Access.
 - Use a user-assigned managed identity for both Bot Service and SRE data-plane calls; do not create a client secret or separate app registration.
 - Keep long-running work on a queue-triggered Function and use proactive Bot Framework messages for progress and final replies.
+- Route Azure Monitor alerts through a common-schema Action Group and a scoped alert processing rule; do not create or mutate alert rules.
+- Require an allowlisted Entra user to register one proactive Teams destination with `/subscribe-alerts`.
+- Deduplicate Action Group retries and use one SRE thread per Azure alert ID. Resolved events notify Teams without starting a second investigation.
+- Bound alert-triggered agent calls with three Table Storage lease slots and retain incident metadata for 30 days.
 - Reuse SRE threads per Teams conversation; `/start` deletes the mapping and starts fresh context.
 - Treat progress delivery as best-effort. Parsing or posting a progress event must never abort the underlying investigation.
 - Determine SRE completion from the messages envelope `state == Idle`, then require four stable polls. Individual progress, reasoning, and tool messages may all have `isComplete == true` and are not authoritative completion signals.
@@ -85,6 +94,7 @@ Subscription Reader supports ARM discovery but does not grant the AKS `listClust
 - Function runtime: .NET 8 isolated on Flex Consumption.
 - Investigation timeout: 10 minutes in the SRE client; Function host timeout: 15 minutes.
 - Queue concurrency: one message at a time per Function host (`batchSize = 1`).
+- Alert concurrency: three distributed Table Storage lease slots by default.
 - Default SRE posture: `action_mode = ReadOnly`, `access_level = Low`.
 - Every Terraform-created resource inherits `SecurityControl=Ignore` from the default tags.
 

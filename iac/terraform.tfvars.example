@@ -14,6 +14,14 @@ managed_resource_group_ids = [
   # "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-aks-prod",
 ]
 
+# Automatically investigate Sev0-Sev2 Azure Monitor alerts in the managed
+# resource groups. Add at least one authorized Teams subscriber object ID.
+enable_alert_investigations = false
+alert_severities            = ["Sev0", "Sev1", "Sev2"]
+alert_subscriber_aad_object_ids = [
+  # "00000000-0000-0000-0000-000000000000",
+]
+
 # Entra security group whose members may @mention / chat the agent. Empty to skip.
 approved_group_object_id = ""
 

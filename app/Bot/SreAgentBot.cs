@@ -1,5 +1,6 @@
 using Microsoft.Bot.Builder;
 using Microsoft.Bot.Schema;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SreAgentTeamsBridge.Models;
 using SreAgentTeamsBridge.Services;
@@ -9,6 +10,8 @@ namespace SreAgentTeamsBridge.Bot;
 public sealed class SreAgentBot(
     InvestigationQueue queue,
     ThreadMapStore threadMap,
+    IAlertDestinationStore alertDestinations,
+    IConfiguration configuration,
     ILogger<SreAgentBot> logger) : ActivityHandler
 {
     protected override async Task OnMessageActivityAsync(
@@ -16,6 +19,13 @@ public sealed class SreAgentBot(
         CancellationToken cancellationToken)
     {
         var prompt = RemoveBotMention(turnContext.Activity).Trim();
+        if (prompt.Equals("/subscribe-alerts", StringComparison.OrdinalIgnoreCase) ||
+            prompt.Equals("/unsubscribe-alerts", StringComparison.OrdinalIgnoreCase))
+        {
+            await ConfigureAlertSubscriptionAsync(turnContext, prompt, cancellationToken);
+            return;
+        }
+
         var startsNewThread = prompt.Equals("/start", StringComparison.OrdinalIgnoreCase) ||
             prompt.StartsWith("/start ", StringComparison.OrdinalIgnoreCase);
         if (startsNewThread)
@@ -52,6 +62,37 @@ public sealed class SreAgentBot(
             "Queued SRE investigation for Teams conversation {ConversationId}",
             activity.Conversation?.Id);
 
+    }
+
+    private async Task ConfigureAlertSubscriptionAsync(
+        ITurnContext<IMessageActivity> turnContext,
+        string command,
+        CancellationToken cancellationToken)
+    {
+        var userId = turnContext.Activity.From?.AadObjectId ?? turnContext.Activity.From?.Id;
+        var authorizedUsers = (configuration["ALERT_SUBSCRIBER_AAD_OBJECT_IDS"] ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (userId is null || !authorizedUsers.Contains(userId, StringComparer.OrdinalIgnoreCase))
+        {
+            await turnContext.SendActivityAsync(
+                "You are not authorized to change the automated alert destination.",
+                cancellationToken: cancellationToken);
+            return;
+        }
+
+        if (command.Equals("/unsubscribe-alerts", StringComparison.OrdinalIgnoreCase))
+        {
+            await alertDestinations.DeleteAsync(cancellationToken);
+            await turnContext.SendActivityAsync(
+                "Automated Azure alert notifications are disabled.",
+                cancellationToken: cancellationToken);
+            return;
+        }
+
+        await alertDestinations.SetAsync(turnContext.Activity.GetConversationReference(), cancellationToken);
+        await turnContext.SendActivityAsync(
+            "This conversation will receive Azure alert notifications, investigation progress, and RCA results.",
+            cancellationToken: cancellationToken);
     }
 
     protected override async Task OnMembersAddedAsync(

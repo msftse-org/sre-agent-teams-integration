@@ -99,6 +99,13 @@ module "bot_bridge" {
   bot_display_name = var.bot_display_name
   bot_sku          = var.bot_sku
 
+  enable_alert_investigations         = var.enable_alert_investigations
+  alert_scope_resource_ids            = var.managed_resource_group_ids
+  alert_severities                    = var.alert_severities
+  alert_max_concurrent_investigations = var.alert_max_concurrent_investigations
+  alert_retention_days                = var.alert_retention_days
+  alert_subscriber_aad_object_ids     = var.alert_subscriber_aad_object_ids
+
   sre_agent_id                           = module.sre_agent.id
   sre_agent_endpoint                     = module.sre_agent.agent_endpoint
   application_insights_connection_string = module.monitoring.application_insights_connection_string

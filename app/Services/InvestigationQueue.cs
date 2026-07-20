@@ -6,7 +6,12 @@ using SreAgentTeamsBridge.Models;
 
 namespace SreAgentTeamsBridge.Services;
 
-public sealed class InvestigationQueue
+public interface IInvestigationQueue
+{
+    Task EnqueueAsync(InvestigationJob job, CancellationToken cancellationToken);
+}
+
+public sealed class InvestigationQueue : IInvestigationQueue
 {
     public const string QueueName = "sre-investigations";
 

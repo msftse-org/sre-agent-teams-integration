@@ -3,12 +3,14 @@ locals {
   # the storage account / function app / bot names don't collide across tenants.
   suffix = substr(sha1(var.resource_group_id), 0, 6)
 
-  storage_account_name = substr("st${var.name_prefix}${local.suffix}", 0, 24)
-  function_app_name    = "func-${var.name_prefix}-teams-${local.suffix}"
-  bot_name             = "bot-${var.name_prefix}-teams-${local.suffix}"
-  plan_name            = "plan-${var.name_prefix}-teams"
-  func_identity_name   = "id-${var.name_prefix}-teams-func"
-  thread_map_table     = "threadmap"
+  storage_account_name    = substr("st${var.name_prefix}${local.suffix}", 0, 24)
+  function_app_name       = "func-${var.name_prefix}-teams-${local.suffix}"
+  bot_name                = "bot-${var.name_prefix}-teams-${local.suffix}"
+  plan_name               = "plan-${var.name_prefix}-teams"
+  func_identity_name      = "id-${var.name_prefix}-teams-func"
+  thread_map_table        = "threadmap"
+  alert_incident_table    = "alertincidents"
+  alert_destination_table = "alertdestinations"
 
   messaging_endpoint = "https://${azurerm_function_app_flex_consumption.func.default_hostname}/api/messages"
 }
@@ -50,6 +52,16 @@ resource "azurerm_storage_container" "deploy" {
 
 resource "azurerm_storage_table" "threadmap" {
   name               = local.thread_map_table
+  storage_account_id = azurerm_storage_account.func.id
+}
+
+resource "azurerm_storage_table" "alertincidents" {
+  name               = local.alert_incident_table
+  storage_account_id = azurerm_storage_account.func.id
+}
+
+resource "azurerm_storage_table" "alertdestinations" {
+  name               = local.alert_destination_table
   storage_account_id = azurerm_storage_account.func.id
 }
 
@@ -107,6 +119,14 @@ resource "azurerm_function_app_flex_consumption" "func" {
 
     # Teams <-> SRE thread mapping table.
     THREAD_MAP_TABLE = azurerm_storage_table.threadmap.name
+
+    ALERT_INCIDENT_TABLE                = azurerm_storage_table.alertincidents.name
+    ALERT_DESTINATION_TABLE             = azurerm_storage_table.alertdestinations.name
+    ALERT_SEVERITIES                    = join(",", var.alert_severities)
+    ALERT_MAX_CONCURRENT_INVESTIGATIONS = tostring(var.alert_max_concurrent_investigations)
+    ALERT_RETENTION_DAYS                = tostring(var.alert_retention_days)
+    ALERT_CLEANUP_SCHEDULE              = "0 0 2 * * *"
+    ALERT_SUBSCRIBER_AAD_OBJECT_IDS     = join(",", var.alert_subscriber_aad_object_ids)
   }
 
   tags = var.tags
@@ -145,6 +165,49 @@ resource "azurerm_bot_channel_ms_teams" "teams" {
   bot_name            = azurerm_bot_service_azure_bot.bot.name
   location            = azurerm_bot_service_azure_bot.bot.location
   resource_group_name = var.resource_group_name
+}
+
+data "azurerm_function_app_host_keys" "func" {
+  count = var.enable_alert_investigations ? 1 : 0
+
+  name                = azurerm_function_app_flex_consumption.func.name
+  resource_group_name = var.resource_group_name
+}
+
+resource "azurerm_monitor_action_group" "sre_alerts" {
+  count = var.enable_alert_investigations ? 1 : 0
+
+  name                = "ag-${var.name_prefix}-sre-investigation"
+  resource_group_name = var.resource_group_name
+  short_name          = "sre-alerts"
+  tags                = var.tags
+
+  azure_function_receiver {
+    name                     = "sre-agent-alert-ingress"
+    function_app_resource_id = azurerm_function_app_flex_consumption.func.id
+    function_name            = "AlertIngress"
+    http_trigger_url         = "https://${azurerm_function_app_flex_consumption.func.default_hostname}/api/alerts?code=${data.azurerm_function_app_host_keys.func[0].default_function_key}"
+    use_common_alert_schema  = true
+  }
+}
+
+resource "azurerm_monitor_alert_processing_rule_action_group" "sre_alerts" {
+  count = var.enable_alert_investigations ? 1 : 0
+
+  name                 = "apr-${var.name_prefix}-sre-investigation"
+  resource_group_name  = var.resource_group_name
+  scopes               = var.alert_scope_resource_ids
+  add_action_group_ids = [azurerm_monitor_action_group.sre_alerts[0].id]
+  description          = "Route configured Azure Monitor alert severities to the SRE Agent Teams bridge."
+  enabled              = true
+  tags                 = var.tags
+
+  condition {
+    severity {
+      operator = "Equals"
+      values   = var.alert_severities
+    }
+  }
 }
 
 # ---------------------------------------------------------------------------

@@ -57,3 +57,8 @@ output "bridge_identity_principal_id" {
   description = "Principal ID of the bridge Function App identity (holds 'SRE Agent User')."
   value       = try(module.bot_bridge[0].function_identity_principal_id, null)
 }
+
+output "alert_action_group_id" {
+  description = "ID of the Azure Monitor Action Group used for automatic SRE investigations."
+  value       = try(module.bot_bridge[0].alert_action_group_id, null)
+}

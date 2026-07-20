@@ -12,6 +12,13 @@
     "SRE_AGENT_RESOURCE_ID": "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/agents/<agent-name>",
     "SRE_AGENT_MI_CLIENT_ID": "<uami-client-id>",
 
-    "THREAD_MAP_TABLE": "threadmap"
+    "THREAD_MAP_TABLE": "threadmap",
+    "ALERT_INCIDENT_TABLE": "alertincidents",
+    "ALERT_DESTINATION_TABLE": "alertdestinations",
+    "ALERT_SEVERITIES": "Sev0,Sev1,Sev2",
+    "ALERT_MAX_CONCURRENT_INVESTIGATIONS": "3",
+    "ALERT_RETENTION_DAYS": "30",
+    "ALERT_CLEANUP_SCHEDULE": "0 0 2 * * *",
+    "ALERT_SUBSCRIBER_AAD_OBJECT_IDS": "<authorized-user-object-id>"
   }
 }

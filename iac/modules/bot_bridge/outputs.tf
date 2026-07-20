@@ -37,3 +37,8 @@ output "storage_account_name" {
   description = "Name of the storage account backing the Function App and thread map."
   value       = azurerm_storage_account.func.name
 }
+
+output "alert_action_group_id" {
+  description = "ID of the Azure Monitor Action Group that invokes alert ingestion, or null when disabled."
+  value       = try(azurerm_monitor_action_group.sre_alerts[0].id, null)
+}

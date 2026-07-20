@@ -78,3 +78,39 @@ variable "function_max_instance_count" {
   description = "Maximum instance count for the Flex Consumption function app."
   default     = 40
 }
+
+variable "enable_alert_investigations" {
+  type        = bool
+  description = "Whether Azure Monitor alerts invoke the SRE Agent through an Action Group and alert processing rule."
+  default     = false
+}
+
+variable "alert_scope_resource_ids" {
+  type        = list(string)
+  description = "Azure resource IDs whose matching alerts receive the SRE investigation Action Group."
+  default     = []
+}
+
+variable "alert_severities" {
+  type        = list(string)
+  description = "Azure Monitor severities that trigger automatic SRE investigations."
+  default     = ["Sev0", "Sev1", "Sev2"]
+}
+
+variable "alert_max_concurrent_investigations" {
+  type        = number
+  description = "Maximum number of alert-triggered SRE investigations allowed concurrently."
+  default     = 3
+}
+
+variable "alert_retention_days" {
+  type        = number
+  description = "Number of days to retain alert event and investigation metadata."
+  default     = 30
+}
+
+variable "alert_subscriber_aad_object_ids" {
+  type        = list(string)
+  description = "Entra user object IDs authorized to register or remove the Teams alert destination."
+  default     = []
+}

@@ -212,6 +212,61 @@ variable "bot_sku" {
   }
 }
 
+variable "enable_alert_investigations" {
+  type        = bool
+  description = "Whether Sev0-Sev2 Azure Monitor alerts in managed resource groups automatically invoke the SRE Agent and report to Teams."
+  default     = false
+
+  validation {
+    condition     = !var.enable_alert_investigations || length(var.managed_resource_group_ids) > 0
+    error_message = "managed_resource_group_ids must contain at least one scope when enable_alert_investigations is true."
+  }
+}
+
+variable "alert_severities" {
+  type        = list(string)
+  description = "Azure Monitor severities that trigger automatic SRE investigations."
+  default     = ["Sev0", "Sev1", "Sev2"]
+
+  validation {
+    condition     = length(var.alert_severities) > 0 && alltrue([for severity in var.alert_severities : contains(["Sev0", "Sev1", "Sev2", "Sev3", "Sev4"], severity)])
+    error_message = "alert_severities must contain one or more values from Sev0 through Sev4."
+  }
+}
+
+variable "alert_max_concurrent_investigations" {
+  type        = number
+  description = "Maximum number of alert-triggered SRE investigations allowed concurrently."
+  default     = 3
+
+  validation {
+    condition     = var.alert_max_concurrent_investigations >= 1 && var.alert_max_concurrent_investigations <= 10
+    error_message = "alert_max_concurrent_investigations must be between 1 and 10."
+  }
+}
+
+variable "alert_retention_days" {
+  type        = number
+  description = "Number of days to retain alert event and investigation metadata."
+  default     = 30
+
+  validation {
+    condition     = var.alert_retention_days >= 1 && var.alert_retention_days <= 365
+    error_message = "alert_retention_days must be between 1 and 365."
+  }
+}
+
+variable "alert_subscriber_aad_object_ids" {
+  type        = list(string)
+  description = "Entra user object IDs authorized to run /subscribe-alerts and /unsubscribe-alerts in Teams."
+  default     = []
+
+  validation {
+    condition     = !var.enable_alert_investigations || length(var.alert_subscriber_aad_object_ids) > 0
+    error_message = "At least one alert_subscriber_aad_object_ids entry is required when enable_alert_investigations is true."
+  }
+}
+
 variable "tags" {
   type        = map(string)
   description = "Tags applied to all resources."

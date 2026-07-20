@@ -12,6 +12,8 @@ namespace SreAgentTeamsBridge.Functions;
 public sealed class InvestigationWorker(
     SreAgentClient sreAgent,
     ThreadMapStore threadMap,
+    IAlertIncidentStore alertIncidents,
+    IInvestigationConcurrencyGate concurrencyGate,
     CloudAdapter adapter,
     IConfiguration configuration,
     ILogger<InvestigationWorker> logger)
@@ -27,9 +29,18 @@ public sealed class InvestigationWorker(
         string reply;
         try
         {
-            var threadId = job.StartNewThread
+            await using var lease = job.AlertId is null
                 ? null
-                : await threadMap.GetThreadIdAsync(job.ConversationReference, cancellationToken);
+                : await concurrencyGate.AcquireAsync(cancellationToken);
+            var threadId = job.AlertId is not null
+                ? await alertIncidents.GetThreadIdAsync(job.AlertId, cancellationToken)
+                : job.StartNewThread
+                    ? null
+                    : await threadMap.GetThreadIdAsync(job.ConversationReference, cancellationToken);
+            if (job.AlertId is not null)
+            {
+                await SendProgressAsync(job, new InvestigationProgress("Investigation started."), cancellationToken);
+            }
             var result = await sreAgent.RespondAsync(
                 job.Prompt,
                 job.UserId,
@@ -37,8 +48,19 @@ public sealed class InvestigationWorker(
                 threadId,
                 progress => SendProgressAsync(job, progress, cancellationToken),
                 cancellationToken);
-            await threadMap.SetThreadIdAsync(job.ConversationReference, result.ThreadId, cancellationToken);
-            reply = FormatResult(result);
+            if (job.AlertId is not null)
+            {
+                await alertIncidents.SetInvestigationResultAsync(
+                    job.AlertId,
+                    result.ThreadId,
+                    "RCAReady",
+                    cancellationToken);
+            }
+            else
+            {
+                await threadMap.SetThreadIdAsync(job.ConversationReference, result.ThreadId, cancellationToken);
+            }
+            reply = FormatResult(result, job.AlertId is not null);
         }
         catch (Exception exception)
         {
@@ -56,12 +78,13 @@ public sealed class InvestigationWorker(
             cancellationToken);
     }
 
-    private static string FormatResult(InvestigationResult result)
+    private static string FormatResult(InvestigationResult result, bool isAlert)
     {
         var warnings = result.Warnings is { Count: > 0 }
             ? $"\n\n**Issues encountered**\n{string.Join("\n", result.Warnings.Select(warning => $"- {warning}"))}"
             : string.Empty;
-        var fullResponse = $"{result.Response}{warnings}";
+        var heading = isAlert ? "**Root cause analysis**\n\n" : string.Empty;
+        var fullResponse = $"{heading}{result.Response}{warnings}";
         var response = fullResponse.Length <= 24000
             ? fullResponse
             : string.Concat(fullResponse.AsSpan(0, 24000), "\n\n_Response truncated._");

@@ -2,6 +2,14 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-20 — Alert-driven SRE investigations
+
+- Added Function-key-protected Azure Monitor common-schema ingestion with Sev0–Sev2 filtering, lifecycle deduplication, and Fired/Resolved handling.
+- Added alert incident, Teams destination, SRE thread, 30-day retention, and distributed three-slot concurrency state in Table Storage.
+- Added `/subscribe-alerts` and `/unsubscribe-alerts` authorization, proactive alert/progress/RCA delivery, Terraform Action Group and scoped alert processing rule resources, and Teams package `1.0.5` commands.
+- Added xUnit coverage for alert parsing, retry deduplication, severity filtering, Fired queueing, and Resolved notifications.
+- Updated the editable draw.io architecture and rendered README preview with the Azure Monitor alert path.
+
 ### 2026-07-20 — README architecture diagram
 
 - Replaced the README Mermaid architecture block with the rendered draw.io architecture and linked it to the editable source.

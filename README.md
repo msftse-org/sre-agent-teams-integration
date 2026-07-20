@@ -16,6 +16,7 @@ conversation. The solution ships as Infrastructure-as-Code (Terraform) plus a
 - [Why this exists](#why-this-exists)
 - [Architecture](#architecture)
 - [Request flow](#request-flow)
+- [Automatic alert investigations](#automatic-alert-investigations)
 - [Resource inventory](#resource-inventory)
 - [Project structure](#project-structure)
 - [Prerequisites](#prerequisites)
@@ -131,6 +132,42 @@ Notes on the worker's control loop (see
 
 ---
 
+## Automatic alert investigations
+
+When enabled, an Azure Monitor alert processing rule adds a Function-backed
+Action Group to matching alerts in `managed_resource_group_ids`. The Action
+Group sends the common alert schema to `/api/alerts`; Fired events are
+deduplicated and queued for SRE investigation, while Resolved events update the
+registered Teams conversation without starting another investigation.
+
+Teams receives the alert details, queued/started progress, tool and permission
+updates, and the final response under **Root cause analysis**. Alert-triggered
+investigations use a separate SRE thread per Azure alert ID and a distributed
+three-slot lease by default, so an alert storm cannot start unbounded agent work.
+
+Enable the flow in `terraform.tfvars`:
+
+```hcl
+enable_alert_investigations = true
+alert_severities            = ["Sev0", "Sev1", "Sev2"]
+alert_subscriber_aad_object_ids = [
+  "<entra-user-object-id-authorized-to-register-the-channel>",
+]
+```
+
+After applying Terraform, deploying the Function code, and installing Teams app
+package `1.0.5` or newer, run this once in the destination conversation:
+
+```text
+@SRE-Agent-Bot /subscribe-alerts
+```
+
+The processing rule routes existing matching alert rules; it does not create
+metric or log alert rules. Azure Monitor only sends Resolved notifications for
+alert types configured to resolve and emit state transitions.
+
+---
+
 ## Resource inventory
 
 All resources are deployed into a single resource group (default
@@ -148,6 +185,8 @@ All resources are deployed into a single resource group (default
 | Storage account (+ queue, table, blob) | `modules/bot_bridge` | Function runtime, investigation queue, Teams↔SRE thread map. |
 | Flex Consumption plan + Function App | `modules/bot_bridge` | Hosts the Bot Framework handler + queue worker. |
 | Azure Bot Service + Teams channel | `modules/bot_bridge` | Teams channel registration; messaging endpoint → `/api/messages`. |
+| Azure Monitor Action Group | `modules/bot_bridge` | Sends common-schema Fired and Resolved events to `/api/alerts`. |
+| Alert processing rule | `modules/bot_bridge` | Adds the Action Group to selected severities in managed resource groups. |
 
 ---
 
@@ -182,6 +221,8 @@ All resources are deployed into a single resource group (default
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
 │   └── variables.tf
+├── tests/                     # xUnit parser and alert-flow tests
+│   └── SreAgentTeamsBridge.Tests/
 └── teams-app/                 # Teams app package sources
     ├── assets/                # SVG icon sources
     ├── color.png
@@ -292,6 +333,11 @@ to a channel or chat, then `@mention` it.
 | `bot_display_name` | `SRE-Agent-Bot` | User-visible Azure Bot and Teams display name. |
 | `bot_sku` | `F0` | `F0` (free) \| `S1`. |
 | `log_analytics_retention_days` | `30` | Workspace retention. |
+| `enable_alert_investigations` | `false` | Create the alert Action Group and scoped processing rule. |
+| `alert_severities` | `Sev0`–`Sev2` | Severities that start automatic investigations. |
+| `alert_max_concurrent_investigations` | `3` | Global alert-investigation lease slots. |
+| `alert_retention_days` | `30` | Alert event, deduplication, and SRE thread metadata retention. |
+| `alert_subscriber_aad_object_ids` | `[]` | Entra users allowed to register the Teams alert destination. |
 
 ### Function app settings (set by Terraform)
 
@@ -304,6 +350,12 @@ to a channel or chat, then `@mention` it.
 | `SRE_AGENT_RESOURCE_ID` | Agent ARM resource ID (agent name parsed from it). |
 | `SRE_AGENT_MI_CLIENT_ID` | UAMI client id used to fetch the data-plane token. |
 | `THREAD_MAP_TABLE` | Table name (default `threadmap`). |
+| `ALERT_INCIDENT_TABLE` | Deduplication, lifecycle, SRE thread, and concurrency state. |
+| `ALERT_DESTINATION_TABLE` | Registered proactive Teams conversation reference. |
+| `ALERT_SEVERITIES` | Comma-separated automatic investigation severities. |
+| `ALERT_MAX_CONCURRENT_INVESTIGATIONS` | Distributed alert investigation limit. |
+| `ALERT_RETENTION_DAYS` | Incident metadata retention. |
+| `ALERT_SUBSCRIBER_AAD_OBJECT_IDS` | Users authorized to change the destination. |
 | `AzureWebJobsStorage` | Storage connection string (queue + table + host state). |
 
 ---
@@ -315,6 +367,8 @@ to a channel or chat, then `@mention` it.
 | `@sre-agent why is AKS CPU high?` | Starts (or continues) an investigation and posts the findings back. |
 | `@sre-agent /start` | Clears the mapped thread and starts a **fresh** conversation. |
 | `@sre-agent /start <question>` | Starts a fresh conversation seeded with `<question>`. |
+| `@sre-agent /subscribe-alerts` | Registers this conversation for automatic alerts, progress, and RCA. |
+| `@sre-agent /unsubscribe-alerts` | Removes the automatic alert destination. |
 | `@sre-agent` (no text) | Replies with usage help. |
 
 Follow-up `@mention`s in the same Teams conversation continue the same SRE Agent
@@ -326,8 +380,10 @@ thread, preserving context.
 
 - **Read-only by default** — `action_mode = ReadOnly`, `access_level = Low`. The
   agent surfaces findings and recommendations but takes no action.
-- **No secrets / no app registration** — the bot and the data-plane caller both
-  use a User-Assigned Managed Identity. There is no client secret to rotate.
+- **No bot client secret / no app registration** — the bot and data-plane caller
+  use a User-Assigned Managed Identity. The Action Group uses a Function host
+  key because Azure Function actions do not support managed identity; Terraform
+  treats the generated key as sensitive state.
 - **Least-privilege RBAC** — a newly created agent identity gets subscription
   `Reader`. It also gets `Reader`, `Monitoring Reader`, `Log Analytics Reader`,
   and `Azure Kubernetes Service Cluster User Role` on each resource group in
@@ -344,6 +400,8 @@ thread, preserving context.
 > The `/api/messages` endpoint is `AuthorizationLevel.Anonymous` by design; it is
 > protected by **Bot Framework channel authentication** (JWT from the Bot
 > Service), not a function key.
+> The `/api/alerts` endpoint is independently protected with
+> `AuthorizationLevel.Function` and only receives the common alert schema.
 
 ---
 
@@ -366,6 +424,9 @@ The dominant variable cost is **SRE Agent unit consumption**, capped by
 | `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token scope is wrong (the bridge uses `59f0a04a-b322-4310-adc9-39ac41e9631e/.default`). Allow a few minutes for role propagation. |
 | "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
 | Investigation times out | Complex investigations may exceed the 10-minute cap; re-run or split the question. |
+| Alert fires but Teams receives nothing | Confirm `enable_alert_investigations=true`, deploy the latest Function code, and run `/subscribe-alerts` as an object ID listed in `alert_subscriber_aad_object_ids`. |
+| `/subscribe-alerts` says unauthorized | Add the caller's Entra user object ID to `alert_subscriber_aad_object_ids` and apply Terraform. |
+| Duplicate alerts do not start another investigation | Expected: Action Group retries are deduplicated by alert ID, condition, and lifecycle timestamps. |
 | Teams shows progress but no portal-style **Grant permissions** button | Teams receives text activities, not the SRE portal's interactive OBO control. Grant the SRE Agent identity the required Azure role, then retry. |
 | Workload-health checks report forbidden kubeconfig access | Subscription `Reader` does not include AKS `listClusterUserCredential`. Add the cluster's resource group to `managed_resource_group_ids` and apply Terraform, or grant the agent identity `Azure Kubernetes Service Cluster User Role` at the cluster/resource-group scope. The cluster may also require Kubernetes/Azure RBAC authorization for the requested read operations. |
 | A tool needs delegated scopes | Teams reports the affected cluster and `requiredScopes`, but cannot complete the portal's on-behalf-of consent flow. Use the SRE portal to grant delegated permission or grant the managed identity equivalent persistent RBAC. |
@@ -400,7 +461,8 @@ if published).
 - The SRE Agent is provisioned against a **preview** API
   (`Microsoft.App/agents@2025-05-01-preview`) with schema validation disabled —
   re-verify the body after API upgrades.
-- One investigation runs at a time per conversation (queue `batchSize = 1`).
+- Queue processing uses `batchSize = 1` per Function host. Alert-triggered SRE
+  calls are additionally bounded by a distributed lease (three by default).
 - Progress appears as separate proactive Teams messages; Teams does not receive
   the SRE portal's token stream or interactive approval cards.
 - Portal-only OBO permission prompts cannot be completed inside Teams. The

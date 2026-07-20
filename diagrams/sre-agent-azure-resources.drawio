@@ -7,7 +7,7 @@
                 <mxCell id="title" parent="1" style="text;html=1;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;fontColor=#0078D4;" value="SRE Agent + Teams — Azure resources (Terraform iac/)" vertex="1">
                     <mxGeometry height="30" width="900" x="40" y="24" as="geometry"/>
                 </mxCell>
-                <mxCell id="subtitle" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=middle;fontColor=#555555;" value="Solid arrows = request path (Teams → agent). The agent&#39;s reply is posted back to Teams along the same path. Region: eastus2." vertex="1">
+                <mxCell id="subtitle" parent="1" style="text;html=1;fontSize=12;align=left;verticalAlign=middle;fontColor=#555555;" value="Solid arrows = interactive and alert request paths. Investigation progress and RCA are posted to Teams. Region: eastus2." vertex="1">
                     <mxGeometry height="18" width="900" x="40" y="54" as="geometry"/>
                 </mxCell>
                 <mxCell id="zM365" parent="1" style="rounded=1;arcSize=4;dashed=1;dashPattern=6 4;fillColor=none;strokeColor=#6264A7;verticalAlign=top;fontStyle=2;fontColor=#6264A7;whiteSpace=wrap;html=1;" value="Microsoft 365 (external)" vertex="1">
@@ -37,7 +37,7 @@
                 <mxCell id="agentmi" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/identity/Managed_Identities.svg;" value="Agent UAMI" vertex="1">
                     <mxGeometry height="44" width="44" x="688" y="280" as="geometry"/>
                 </mxCell>
-                <mxCell id="st" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/storage/Storage_Accounts.svg;" value="Storage Account (Std LRS)&#xa;queue: sre-investigations · table: threadmap" vertex="1">
+                <mxCell id="st" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/storage/Storage_Accounts.svg;" value="Storage Account (Std LRS)&#xa;investigation queue · thread + alert tables" vertex="1">
                     <mxGeometry height="48" width="48" x="286" y="282" as="geometry"/>
                 </mxCell>
                 <mxCell id="appi" parent="rg" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontColor=#333333;fontSize=10;image;image=img/lib/azure2/devops/Application_Insights.svg;" value="Application Insights" vertex="1">
@@ -76,6 +76,12 @@
                 <mxCell id="rbacText" parent="1" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#333333;whiteSpace=wrap;spacingLeft=10;spacingRight=10;" value="• Agent UAMI → Reader (subscription); per managed RG: Monitoring Reader, Log Analytics Reader, AKS Cluster User Role&#xa;&#xa;• Bridge UAMI → SRE Agent Standard User (agent); Storage Blob + Table Data Contributor (storage)&#xa;&#xa;• Approved Entra group (optional) → SRE Agent Standard User&#xa;&#xa;• Bot Service &amp; Function sign in AS the Bridge UAMI (UserAssignedMSI — no app secret)" vertex="1">
                     <mxGeometry height="180" width="292" x="1164" y="500" as="geometry"/>
                 </mxCell>
+                <mxCell id="monitorAlerts" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF4CE;strokeColor=#D83B01;fontColor=#7A2500;fontStyle=1;fontSize=12;" value="Azure Monitor alerts&#xa;Sev0–Sev2 · Fired / Resolved" vertex="1">
+                    <mxGeometry height="58" width="190" x="1180" y="95" as="geometry"/>
+                </mxCell>
+                <mxCell id="actionGroup" parent="rg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF4CE;strokeColor=#D83B01;fontColor=#7A2500;fontStyle=1;fontSize=11;" value="Action Group&#xa;Common alert schema" vertex="1">
+                    <mxGeometry height="58" width="150" x="520" y="205" as="geometry"/>
+                </mxCell>
                 <mxCell id="e1" edge="1" parent="1" source="teams" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#333333;fontColor=#333333;fontSize=11;" target="bot" value="@mention">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
@@ -89,6 +95,12 @@
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
                 <mxCell id="e5" edge="1" parent="1" source="func" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#333333;fontColor=#333333;fontSize=11;exitX=0.25;exitY=1;exitDx=0;exitDy=0;" target="st" value="Queue + thread map">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="eAlert1" edge="1" parent="1" source="monitorAlerts" target="actionGroup" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#D83B01;fontColor=#D83B01;fontSize=10;" value="processing rule">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="eAlert2" edge="1" parent="1" source="actionGroup" target="func" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;strokeColor=#D83B01;fontColor=#D83B01;fontSize=10;" value="POST /api/alerts">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
                 <mxCell id="i1" edge="1" parent="1" source="botmi" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=open;dashed=1;strokeColor=#999999;fontColor=#999999;fontSize=10;" target="bot" value="identity">

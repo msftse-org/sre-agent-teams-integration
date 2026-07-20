@@ -2,6 +2,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Bot.Builder;
 using Microsoft.Bot.Builder.Integration.AspNet.Core;
 using Microsoft.Bot.Connector.Authentication;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using SreAgentTeamsBridge.Bot;
@@ -21,7 +22,16 @@ var host = new HostBuilder()
         services.AddTransient<IBot, SreAgentBot>();
 
         services.AddSingleton<InvestigationQueue>();
+        services.AddSingleton<IInvestigationQueue>(provider => provider.GetRequiredService<InvestigationQueue>());
         services.AddSingleton<ThreadMapStore>();
+        services.AddSingleton<AlertIncidentStore>();
+        services.AddSingleton<IAlertIncidentStore>(provider => provider.GetRequiredService<AlertIncidentStore>());
+        services.AddSingleton<IInvestigationConcurrencyGate>(provider => provider.GetRequiredService<AlertIncidentStore>());
+        services.AddSingleton<AlertDestinationStore>();
+        services.AddSingleton<IAlertDestinationStore>(provider => provider.GetRequiredService<AlertDestinationStore>());
+        services.AddSingleton<ITeamsAlertNotifier, TeamsAlertNotifier>();
+        services.AddSingleton(provider => AlertOptions.FromConfiguration(provider.GetRequiredService<IConfiguration>()));
+        services.AddSingleton<AlertOrchestrator>();
     })
     .Build();
 
