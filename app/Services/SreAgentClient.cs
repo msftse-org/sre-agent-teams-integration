@@ -66,11 +66,14 @@ public sealed class SreAgentClient
         string userId,
         string displayName,
         string? threadId,
+        Func<InvestigationProgress, Task>? reportProgress,
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         var previousMessageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var reportedMessages = new HashSet<string>(StringComparer.Ordinal);
+        var warnings = new List<string>();
 
         if (string.IsNullOrWhiteSpace(threadId))
         {
@@ -122,6 +125,9 @@ public sealed class SreAgentClient
             var messages = await PollForStableCompletionAsync(
                 threadId,
                 previousMessageIds,
+                reportedMessages,
+                warnings,
+                reportProgress,
                 timeout.Token);
 
             var interactive = messages.LastOrDefault(IsPendingInteractiveRequest);
@@ -131,7 +137,8 @@ public sealed class SreAgentClient
                 return new InvestigationResult(
                     threadId,
                     "needs-input",
-                    text ?? "The agent needs additional information or approval before continuing.");
+                    text ?? "The agent needs additional information or approval before continuing.",
+                    warnings);
             }
 
             var final = messages.LastOrDefault(message =>
@@ -145,7 +152,7 @@ public sealed class SreAgentClient
 
             if (!IsProgressOrDirection(final.Text) || followUps == 20)
             {
-                return new InvestigationResult(threadId, "completed", final.Text!);
+                return new InvestigationResult(threadId, "completed", final.Text!, warnings);
             }
 
             previousMessageIds = messages
@@ -175,6 +182,9 @@ public sealed class SreAgentClient
     private async Task<List<ThreadMessage>> PollForStableCompletionAsync(
         string threadId,
         HashSet<string> previousMessageIds,
+        HashSet<string> reportedMessages,
+        List<string> warnings,
+        Func<InvestigationProgress, Task>? reportProgress,
         CancellationToken cancellationToken)
     {
         const int requiredStablePolls = 4;
@@ -184,6 +194,12 @@ public sealed class SreAgentClient
         while (!cancellationToken.IsCancellationRequested)
         {
             var messages = await GetMessagesAsync(threadId, cancellationToken);
+            await ReportNewEventsAsync(
+                messages,
+                previousMessageIds,
+                reportedMessages,
+                warnings,
+                reportProgress);
             var current = await SendAsync<ThreadResponse>(
                 HttpMethod.Get,
                 $"api/v1/threads/{Uri.EscapeDataString(threadId)}",
@@ -196,7 +212,9 @@ public sealed class SreAgentClient
 
             if (current?.LastMessage?.IsComplete == true && candidate is not null)
             {
-                var fingerprint = $"{candidate.Id}|{candidate.TimeStamp}|{candidate.Text}";
+                var fingerprint = string.Join('|', messages
+                    .Where(message => string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id))
+                    .Select(message => $"{message.Id}:{message.TimeStamp}:{message.MessageType}:{message.Text}:{message.RawData.GetRawText()}"));
                 stablePolls = string.Equals(candidateFingerprint, fingerprint, StringComparison.Ordinal)
                     ? stablePolls + 1
                     : 1;
@@ -216,6 +234,122 @@ public sealed class SreAgentClient
         }
 
         throw new TimeoutException("The SRE Agent investigation exceeded the 10-minute timeout.");
+    }
+
+    private static async Task ReportNewEventsAsync(
+        IEnumerable<ThreadMessage> messages,
+        HashSet<string> previousMessageIds,
+        HashSet<string> reportedMessages,
+        List<string> warnings,
+        Func<InvestigationProgress, Task>? reportProgress)
+    {
+        foreach (var message in messages.Where(message =>
+                     string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)))
+        {
+            var key = $"{message.Id}|{message.TimeStamp}|{message.MessageType}|{message.Text}|{message.RawData.GetRawText()}";
+            if (!reportedMessages.Add(key))
+            {
+                continue;
+            }
+
+            var toolIssue = ExtractToolIssue(message);
+            if (!string.IsNullOrWhiteSpace(toolIssue))
+            {
+                if (!warnings.Contains(toolIssue, StringComparer.OrdinalIgnoreCase))
+                {
+                    warnings.Add(toolIssue);
+                }
+                if (reportProgress is not null)
+                {
+                    await reportProgress(new InvestigationProgress(toolIssue, true));
+                }
+                continue;
+            }
+
+            var progressText = ExtractToolProgress(message) ?? message.Text;
+            if (reportProgress is not null &&
+                !string.IsNullOrWhiteSpace(progressText) &&
+                (message.IsComplete != true || IsProgressOrDirection(progressText)))
+            {
+                await reportProgress(new InvestigationProgress(progressText));
+            }
+        }
+    }
+
+    private static string? ExtractToolProgress(ThreadMessage message)
+    {
+        var messageType = message.MessageType ?? string.Empty;
+        var isToolEvent = messageType.Contains("tool", StringComparison.OrdinalIgnoreCase) ||
+            messageType.Contains("action", StringComparison.OrdinalIgnoreCase) ||
+            messageType.Contains("command", StringComparison.OrdinalIgnoreCase);
+        var title = FindStringValue(message.RawData, ["title", "name", "command", "toolName"]);
+        if (!isToolEvent && string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        var status = FindStringValue(message.RawData, ["status", "state"]);
+        return (title, status) switch
+        {
+            ({ Length: > 0 }, { Length: > 0 }) => $"{title} ({status})",
+            ({ Length: > 0 }, _) => title,
+            _ => message.Text
+        };
+    }
+
+    private static string? ExtractToolIssue(ThreadMessage message)
+    {
+        var raw = message.RawData.GetRawText();
+        var normalized = $"{message.MessageType} {message.Text} {raw}".ToLowerInvariant();
+        var isIssue = normalized.Contains("error") || normalized.Contains("failed") ||
+            normalized.Contains("failure") || normalized.Contains("forbidden") ||
+            normalized.Contains("unauthorized") || normalized.Contains("permission") ||
+            normalized.Contains("network") || normalized.Contains("timed out") ||
+            normalized.Contains("timeout") || normalized.Contains("denied");
+        if (!isIssue)
+        {
+            return null;
+        }
+
+        var detail = FindStringValue(message.RawData, ["error", "message", "description", "detail", "output", "result"]);
+        var title = FindStringValue(message.RawData, ["title", "name", "command", "toolName"]);
+        var text = detail ?? message.Text ?? "The SRE Agent reported a tool failure.";
+        return string.IsNullOrWhiteSpace(title) ? text : $"{title}: {text}";
+    }
+
+    private static string? FindStringValue(JsonElement element, IReadOnlyCollection<string> names)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (names.Contains(property.Name, StringComparer.OrdinalIgnoreCase) &&
+                    property.Value.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(property.Value.GetString()))
+                {
+                    return property.Value.GetString();
+                }
+
+                var nested = FindStringValue(property.Value, names);
+                if (!string.IsNullOrWhiteSpace(nested))
+                {
+                    return nested;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var nested = FindStringValue(item, names);
+                if (!string.IsNullOrWhiteSpace(nested))
+                {
+                    return nested;
+                }
+            }
+        }
+
+        return null;
     }
 
     private async Task<List<ThreadMessage>> GetMessagesAsync(string threadId, CancellationToken cancellationToken)
@@ -294,7 +428,12 @@ public sealed class SreAgentClient
         string? MessageType,
         bool? IsComplete,
         Approval? Approval,
-        UserQuestion? UserQuestion);
+        UserQuestion? UserQuestion,
+        [property: System.Text.Json.Serialization.JsonExtensionData]
+        Dictionary<string, JsonElement>? AdditionalData = null)
+    {
+        public JsonElement RawData => JsonSerializer.SerializeToElement(AdditionalData ?? [], JsonOptions);
+    }
     private sealed record Approval(string? Id, string? Description, string? Status);
     private sealed record UserQuestion(string? Question, string? Status);
 }

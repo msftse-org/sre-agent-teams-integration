@@ -1,6 +1,13 @@
 variable "agent_principal_id" {
   type        = string
   description = "Principal ID of the agent's user-assigned managed identity."
+  default     = null
+}
+
+variable "manage_identity_rbac" {
+  type        = bool
+  description = "Whether to manage the agent identity's read-only roles (subscription Reader + per-RG roles). Set false when bringing your own SRE Agent, which already has its own identity and RBAC."
+  default     = true
 }
 
 variable "subscription_id" {

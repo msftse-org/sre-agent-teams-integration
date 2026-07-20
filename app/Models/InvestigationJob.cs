@@ -12,4 +12,7 @@ public sealed record InvestigationJob(
 public sealed record InvestigationResult(
     string ThreadId,
     string Status,
-    string Response);
+    string Response,
+    IReadOnlyList<string>? Warnings = null);
+
+public sealed record InvestigationProgress(string Text, bool IsWarning = false);

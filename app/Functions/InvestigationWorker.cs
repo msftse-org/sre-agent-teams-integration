@@ -35,6 +35,7 @@ public sealed class InvestigationWorker(
                 job.UserId,
                 job.DisplayName,
                 threadId,
+                progress => SendProgressAsync(job, progress, cancellationToken),
                 cancellationToken);
             await threadMap.SetThreadIdAsync(job.ConversationReference, result.ThreadId, cancellationToken);
             reply = FormatResult(result);
@@ -57,10 +58,31 @@ public sealed class InvestigationWorker(
 
     private static string FormatResult(InvestigationResult result)
     {
-        var response = result.Response.Length <= 24000
-            ? result.Response
-            : string.Concat(result.Response.AsSpan(0, 24000), "\n\n_Response truncated._");
+        var warnings = result.Warnings is { Count: > 0 }
+            ? $"\n\n**Issues encountered**\n{string.Join("\n", result.Warnings.Select(warning => $"- {warning}"))}"
+            : string.Empty;
+        var fullResponse = $"{result.Response}{warnings}";
+        var response = fullResponse.Length <= 24000
+            ? fullResponse
+            : string.Concat(fullResponse.AsSpan(0, 24000), "\n\n_Response truncated._");
 
         return response;
+    }
+
+    private async Task SendProgressAsync(
+        InvestigationJob job,
+        InvestigationProgress progress,
+        CancellationToken cancellationToken)
+    {
+        var appId = configuration["MicrosoftAppId"]
+            ?? throw new InvalidOperationException("MicrosoftAppId is not configured.");
+        var prefix = progress.IsWarning ? "Warning: " : "";
+        await adapter.ContinueConversationAsync(
+            appId,
+            job.ConversationReference,
+            async (turnContext, token) => await turnContext.SendActivityAsync(
+                $"{prefix}{progress.Text}",
+                cancellationToken: token),
+            cancellationToken);
     }
 }

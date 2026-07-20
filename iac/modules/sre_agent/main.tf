@@ -3,6 +3,18 @@ variable "agent_name" {
   description = "Name of the Azure SRE Agent resource."
 }
 
+variable "create" {
+  type        = bool
+  description = "Create a new SRE Agent. Set false to reference an existing agent via existing_agent_id."
+  default     = true
+}
+
+variable "existing_agent_id" {
+  type        = string
+  description = "Resource ID of an existing Microsoft.App/agents SRE Agent to reference when create = false."
+  default     = ""
+}
+
 variable "resource_group_id" {
   type        = string
   description = "Resource ID of the parent resource group."
@@ -74,6 +86,8 @@ resource "azapi_resource" "sre_agent" {
   location  = var.location
   tags      = var.tags
 
+  count = var.create ? 1 : 0
+
   identity {
     type         = "SystemAssigned, UserAssigned"
     identity_ids = [var.identity_id]
@@ -112,6 +126,21 @@ resource "azapi_resource" "sre_agent" {
     "properties.agentEndpoint",
     "properties.provisioningState",
     "properties.powerState",
+    "properties.outboundIpAddresses",
+  ]
+}
+
+# Bring-your-own SRE Agent: read the existing agent to surface its data-plane
+# endpoint and resource ID to the RBAC and Teams bridge modules.
+data "azapi_resource" "existing" {
+  count = var.create ? 0 : 1
+
+  type        = "Microsoft.App/agents@2025-05-01-preview"
+  resource_id = var.existing_agent_id
+
+  response_export_values = [
+    "properties.agentEndpoint",
+    "properties.provisioningState",
     "properties.outboundIpAddresses",
   ]
 }
