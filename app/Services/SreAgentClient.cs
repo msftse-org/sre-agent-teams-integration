@@ -102,7 +102,7 @@ public sealed class SreAgentClient
         }
         else
         {
-            previousMessageIds = (await GetMessagesAsync(threadId, timeout.Token))
+            previousMessageIds = (await GetMessagesPageAsync(threadId, timeout.Token)).Messages
                 .Where(message => !string.IsNullOrWhiteSpace(message.Id))
                 .Select(message => message.Id!)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -192,7 +192,8 @@ public sealed class SreAgentClient
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var messages = await GetMessagesAsync(threadId, cancellationToken);
+            var page = await GetMessagesPageAsync(threadId, cancellationToken);
+            var messages = page.Messages;
             try
             {
                 await ReportNewEventsAsync(
@@ -209,16 +210,11 @@ public sealed class SreAgentClient
                     "Unable to parse SRE progress events for thread {ThreadId}; investigation polling will continue",
                     threadId);
             }
-            var current = await SendAsync<ThreadResponse>(
-                HttpMethod.Get,
-                $"api/v1/threads/{Uri.EscapeDataString(threadId)}",
-                null,
-                cancellationToken);
             var candidate = messages.LastOrDefault(message =>
                 IsCompletedResponse(message) &&
                 (string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)));
 
-            if (current?.LastMessage?.IsComplete == true && candidate is not null)
+            if (string.Equals(page.State, "Idle", StringComparison.OrdinalIgnoreCase) && candidate is not null)
             {
                 var fingerprint = string.Join('|', messages
                     .Where(message => string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id))
@@ -254,6 +250,11 @@ public sealed class SreAgentClient
         foreach (var message in messages.Where(message =>
                      string.IsNullOrWhiteSpace(message.Id) || !previousMessageIds.Contains(message.Id)))
         {
+            if (string.Equals(message.MessageType, "Reasoning", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var key = CreateMessageKey(message);
             if (!reportedMessages.Add(key))
             {
@@ -290,7 +291,8 @@ public sealed class SreAgentClient
         var isToolEvent = messageType.Contains("tool", StringComparison.OrdinalIgnoreCase) ||
             messageType.Contains("action", StringComparison.OrdinalIgnoreCase) ||
             messageType.Contains("command", StringComparison.OrdinalIgnoreCase);
-        var title = FindStringValue(message.RawData, ["title", "name", "command", "toolName"]);
+        var title = FindStringValue(message.RawData, ["description"]) ??
+            FindStringValue(message.RawData, ["title", "name", "toolName", "command"]);
         if (!isToolEvent && string.IsNullOrWhiteSpace(title))
         {
             return null;
@@ -320,7 +322,8 @@ public sealed class SreAgentClient
             return null;
         }
 
-        var title = FindStringValue(message.RawData, ["title", "name", "command", "toolName"]);
+        var title = FindStringValue(message.RawData, ["description"]) ??
+            FindStringValue(message.RawData, ["title", "name", "toolName", "command"]);
         var text = detail ?? message.Text ?? status ?? "The SRE Agent reported a tool failure.";
         return string.IsNullOrWhiteSpace(title) ? text : $"{title}: {text}";
     }
@@ -381,7 +384,7 @@ public sealed class SreAgentClient
         return null;
     }
 
-    private async Task<List<ThreadMessage>> GetMessagesAsync(string threadId, CancellationToken cancellationToken)
+    private async Task<MessagesPage> GetMessagesPageAsync(string threadId, CancellationToken cancellationToken)
     {
         using var document = await SendDocumentAsync(
             HttpMethod.Get,
@@ -392,9 +395,15 @@ public sealed class SreAgentClient
         var messages = root.ValueKind == JsonValueKind.Array
             ? root
             : root.TryGetProperty("value", out var value) ? value : default;
-        return messages.ValueKind == JsonValueKind.Array
+        var items = messages.ValueKind == JsonValueKind.Array
             ? JsonSerializer.Deserialize<List<ThreadMessage>>(messages.GetRawText(), JsonOptions) ?? []
             : [];
+        var state = root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("state", out var stateElement) &&
+            stateElement.ValueKind == JsonValueKind.String
+                ? stateElement.GetString()
+                : null;
+        return new MessagesPage(items, state);
     }
 
     private async Task<T?> SendAsync<T>(
@@ -448,18 +457,24 @@ public sealed class SreAgentClient
             messageType.Contains("command", StringComparison.OrdinalIgnoreCase);
         return message.IsComplete == true &&
             !isToolEvent &&
+            !string.Equals(messageType, "Reasoning", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(message.Author?.Role, "user", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(message.Text);
     }
 
     private static bool IsProgressOrDirection(string? text)
     {
-        var normalized = (text ?? string.Empty).ToLowerInvariant().Trim();
+        var normalized = (text ?? string.Empty)
+            .Replace('\u2018', '\'')
+            .Replace('\u2019', '\'')
+            .ToLowerInvariant()
+            .Trim();
         return DirectionPatterns.Any(normalized.Contains) || ProgressPatterns.Any(normalized.Contains);
     }
 
     private sealed record ThreadResponse(string? Id, ThreadLastMessage? LastMessage);
     private sealed record ThreadLastMessage(bool? IsComplete, MessageAuthor? Author, string? Text);
+    private sealed record MessagesPage(List<ThreadMessage> Messages, string? State);
     private sealed record MessageAuthor(string? Role);
     private sealed record ThreadMessage(
         string? Id,
