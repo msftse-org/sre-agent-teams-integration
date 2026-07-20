@@ -2,10 +2,16 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-20 — Teams rail icon
+
+- Replaced the colored left-rail asset with a transparent white shield/status line icon that follows Teams outline-icon conventions.
+- Bumped the Teams app package to `1.0.4` so clients can install the updated rail icon.
+
 ### 2026-07-20 — Bot display name
 
 - Set the Azure Bot Service and Teams app display name to `SRE-Agent-Bot` while retaining the stable Azure resource name.
 - Wired `bot_display_name` into the AzureRM Bot resource so future Terraform applies preserve the user-visible name.
+- Bumped the Teams app package to `1.0.3` so clients can install the renamed metadata as an update.
 
 ### 2026-07-20 — Teams bridge, conversation memory, and resilient progress reporting
 
