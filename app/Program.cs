@@ -22,7 +22,6 @@ var host = new HostBuilder()
 
         services.AddSingleton<InvestigationQueue>();
         services.AddSingleton<ThreadMapStore>();
-        services.AddSingleton<SreAgentClient>();
     })
     .Build();
 
