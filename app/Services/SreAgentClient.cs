@@ -264,11 +264,12 @@ public sealed class SreAgentClient
             var toolIssue = ExtractToolIssue(message);
             if (!string.IsNullOrWhiteSpace(toolIssue))
             {
-                if (!warnings.Contains(toolIssue, StringComparer.OrdinalIgnoreCase))
+                var isNewWarning = !warnings.Contains(toolIssue, StringComparer.OrdinalIgnoreCase);
+                if (isNewWarning)
                 {
                     warnings.Add(toolIssue);
                 }
-                if (reportProgress is not null)
+                if (isNewWarning && reportProgress is not null)
                 {
                     await reportProgress(new InvestigationProgress(toolIssue, true));
                 }
@@ -311,6 +312,19 @@ public sealed class SreAgentClient
     {
         var status = FindStringValue(message.RawData, ["status", "state"]);
         var detail = FindStringValue(message.RawData, ["error", "errorMessage", "failure", "failureReason"]);
+        var output = FindStringValue(message.RawData, ["output"]);
+        var requiredScopes = FindStringValue(message.RawData, ["requiredScopes"]);
+        var clusterResourceId = FindStringValue(message.RawData, ["clusterResourceId"]);
+        if (!string.IsNullOrWhiteSpace(requiredScopes) &&
+            (string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+             ContainsAuthorizationFailure(output)))
+        {
+            var clusterName = clusterResourceId?.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+            var target = string.IsNullOrWhiteSpace(clusterName) ? "the AKS cluster" : $"AKS cluster {clusterName}";
+            return $"Permission required for {target}: the SRE Agent managed identity could not retrieve " +
+                $"the cluster credentials ({output ?? status}). Required scopes: {requiredScopes}.";
+        }
+
         var normalized = $"{status} {detail} {message.Text}".ToLowerInvariant();
         var isIssue = IsFailureStatus(status) || !string.IsNullOrWhiteSpace(detail) ||
             normalized.Contains(" failed") || normalized.Contains("failure") ||
@@ -327,6 +341,13 @@ public sealed class SreAgentClient
         var text = detail ?? message.Text ?? status ?? "The SRE Agent reported a tool failure.";
         return string.IsNullOrWhiteSpace(title) ? text : $"{title}: {text}";
     }
+
+    private static bool ContainsAuthorizationFailure(string? value) =>
+        value is not null &&
+        (value.Contains("forbidden", StringComparison.OrdinalIgnoreCase) ||
+         value.Contains("unauthorized", StringComparison.OrdinalIgnoreCase) ||
+         value.Contains("authorization", StringComparison.OrdinalIgnoreCase) ||
+         value.Contains("permission denied", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsFailureStatus(string? status) =>
         status is not null && new[]
