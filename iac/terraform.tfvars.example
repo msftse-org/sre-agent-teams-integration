@@ -1,0 +1,28 @@
+# Copy to terraform.tfvars and fill in your values, or pass with -var-file.
+
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "eastus2" # swedencentral | eastus2 | australiaeast
+
+resource_group_name   = "rg-sre-agent-teams"
+create_resource_group = true
+name_prefix           = "sreagent"
+agent_name            = "sre-agent-teams"
+
+# Resource group(s) the agent may read/investigate (e.g. the RG that holds your AKS cluster).
+# Use full resource IDs.
+managed_resource_group_ids = [
+  # "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-aks-prod",
+]
+
+# Entra security group whose members may @mention / chat the agent. Empty to skip.
+approved_group_object_id = ""
+
+# Read-only diagnostics per design. Set to "Review" later if you want approval-gated actions.
+action_mode  = "ReadOnly"
+access_level = "Low"
+
+tags = {
+  workload        = "sre-agent-teams"
+  managed_by      = "terraform"
+  SecurityControl = "Ignore"
+}

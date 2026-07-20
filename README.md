@@ -1,0 +1,412 @@
+# SRE Agent ↔ Microsoft Teams Integration
+
+Trigger an **Azure SRE Agent** investigation directly from Microsoft Teams by
+`@mention`-ing a bot, and get the agent's findings posted back into the same
+conversation. The solution ships as Infrastructure-as-Code (Terraform) plus a
+.NET 8 Azure Functions bridge and a Teams app package.
+
+> **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
+> `access_level = Low`). The agent proposes findings and root-cause analysis; it
+> takes no action against your resources.
+
+---
+
+## Table of contents
+
+- [Why this exists](#why-this-exists)
+- [Architecture](#architecture)
+- [Request flow](#request-flow)
+- [Resource inventory](#resource-inventory)
+- [Repository layout](#repository-layout)
+- [Prerequisites](#prerequisites)
+- [Deploy](#deploy)
+  - [1. Provision infrastructure (Terraform)](#1-provision-infrastructure-terraform)
+  - [2. Deploy the Function app code](#2-deploy-the-function-app-code)
+  - [3. Package and install the Teams app](#3-package-and-install-the-teams-app)
+- [Configuration reference](#configuration-reference)
+- [Using the bot](#using-the-bot)
+- [Security](#security)
+- [Cost](#cost)
+- [Troubleshooting](#troubleshooting)
+- [Teardown](#teardown)
+- [Known limitations](#known-limitations)
+
+---
+
+## Why this exists
+
+Azure SRE Agent lists "Teams — tag your agent in a channel" as a native thread
+source, but at the time of writing there are no documented setup steps for the
+native inbound `@mention` trigger, and completing the turnkey Teams connector
+requires interactive OAuth from a **managed device** (blocked by conditional
+access in many tenants).
+
+This repo is the **custom bridge fallback**: an Azure Bot Service (Teams
+channel) forwards messages to an Azure Functions app that calls the SRE Agent
+**data plane**, waits for the investigation to complete (which can run several
+minutes — well beyond Teams' ~15 s acknowledgement window), and then
+proactively posts the result back into the Teams conversation.
+
+Key design decisions:
+
+- **No Entra app registration or client secret.** The bot uses a
+  **User-Assigned Managed Identity** (`UserAssignedMSI` bot type). The same
+  identity is used to call the SRE Agent data plane. This works in tenants where
+  non-admins cannot create service principals or app credentials.
+- **Asynchronous by design.** The HTTP handler acknowledges immediately and
+  enqueues the work; a queue-triggered worker runs the long investigation and
+  posts back via a proactive message.
+- **Multi-turn.** A Table Storage map links each Teams conversation to its SRE
+  Agent thread, so follow-up questions continue the same investigation.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Teams["Microsoft Teams"]
+        U["User @mentions the bot"]
+    end
+
+    subgraph Azure["Azure — resource group rg-sre-agent-teams"]
+        BOT["Azure Bot Service<br/>(Teams channel, UserAssignedMSI)"]
+
+        subgraph FUNC["Function App — Flex Consumption (dotnet-isolated 8.0)"]
+            MSG["Messages<br/>HTTP trigger /api/messages"]
+            WORK["ProcessInvestigation<br/>Queue trigger"]
+            HEALTH["Health<br/>HTTP trigger /api/health"]
+        end
+
+        subgraph STG["Storage Account"]
+            Q["Queue: sre-investigations"]
+            TBL["Table: threadmap<br/>(Teams thread ↔ SRE thread)"]
+            BLOB["Blob: deployment container"]
+        end
+
+        UAMI["User-Assigned Managed Identity<br/>(bot id + SRE data-plane caller)"]
+        AGENT["Azure SRE Agent<br/>Microsoft.App/agents<br/>ReadOnly / Low"]
+        APPI["Application Insights"]
+        LAW["Log Analytics workspace"]
+    end
+
+    subgraph Target["Investigated Azure resources"]
+        RES["Subscription / managed resource groups<br/>(read-only roles)"]
+    end
+
+    U -->|message activity| BOT
+    BOT -->|POST /api/messages| MSG
+    MSG -->|enqueue job| Q
+    Q --> WORK
+    WORK <-->|thread map| TBL
+    WORK -->|data-plane REST<br/>api/v1/threads| AGENT
+    WORK -->|proactive reply| BOT
+    BOT -->|posts findings| U
+
+    UAMI -. bot identity .-> BOT
+    UAMI -. token (aud azuresre.dev) .-> WORK
+    AGENT -->|read-only investigation| RES
+    FUNC --> APPI
+    AGENT --> APPI
+    APPI --> LAW
+```
+
+---
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Teams user
+    participant B as Azure Bot Service
+    participant M as Messages fn
+    participant Q as Storage Queue
+    participant W as ProcessInvestigation fn
+    participant T as Table (threadmap)
+    participant S as SRE Agent (data plane)
+
+    U->>B: @sre-agent why is AKS CPU high?
+    B->>M: POST /api/messages
+    M->>M: strip @mention, build InvestigationJob
+    M->>Q: enqueue job
+    M-->>B: 200 (ack immediately)
+
+    Q->>W: dequeue job
+    W->>T: look up existing SRE thread for this conversation
+    alt new conversation or /start
+        W->>S: POST api/v1/threads (start message)
+        S-->>W: threadId
+    else follow-up
+        W->>S: POST api/v1/threads/{id}/messages
+    end
+    loop poll until stable / complete (<= 10 min)
+        W->>S: GET thread + messages
+        S-->>W: messages (progress / question / final)
+    end
+    W->>T: upsert Teams thread ↔ SRE thread
+    W->>B: ContinueConversation (proactive)
+    B-->>U: posts investigation findings
+```
+
+Notes on the worker's control loop (see
+[app/Services/SreAgentClient.cs](app/Services/SreAgentClient.cs)):
+
+- Polls the thread until a message is **stable across 4 consecutive polls** and
+  the thread reports `IsComplete`, guarding against partial/streaming replies.
+- Auto-nudges the agent past **progress-only or "do you want me to…" replies**
+  (up to 20 follow-ups) so a single `@mention` yields a complete answer without
+  the user having to keep prompting.
+- Surfaces **pending approvals / questions** as `needs-input` rather than
+  hanging.
+- Hard **10-minute timeout** per investigation; the queue/host timeout is 15 min.
+
+---
+
+## Resource inventory
+
+All resources are deployed into a single resource group (default
+`rg-sre-agent-teams`) and tagged `SecurityControl=Ignore`, `managed_by=terraform`.
+
+| Resource | Terraform module | Purpose |
+| --- | --- | --- |
+| Resource group | root `main.tf` | Container for the solution (optional — can reuse existing). |
+| User-assigned managed identity (agent) | `modules/identity` | Identity the SRE Agent uses to read resources. |
+| Log Analytics workspace | `modules/monitoring` | Backing store for Application Insights. |
+| Application Insights (workspace-based) | `modules/monitoring` | Tracing for the agent and the Function app. |
+| Azure SRE Agent (`Microsoft.App/agents`) | `modules/sre_agent` | The read-only reliability agent (provisioned via `azapi`, preview API `2025-05-01-preview`). |
+| Role assignments | `modules/rbac` | Subscription `Reader` + read-only roles on managed RGs; optional Entra group → *SRE Agent Standard User*. |
+| User-assigned managed identity (bridge) | `modules/bot_bridge` | Bot identity **and** SRE data-plane caller (no app registration needed). |
+| Storage account (+ queue, table, blob) | `modules/bot_bridge` | Function runtime, investigation queue, Teams↔SRE thread map. |
+| Flex Consumption plan + Function App | `modules/bot_bridge` | Hosts the Bot Framework handler + queue worker. |
+| Azure Bot Service + Teams channel | `modules/bot_bridge` | Teams channel registration; messaging endpoint → `/api/messages`. |
+
+---
+
+## Repository layout
+
+```
+.
+├── app/                        # .NET 8 isolated Azure Functions bridge
+│   ├── Bot/                    # Bot Framework adapter + activity handler
+│   ├── Functions/              # Messages (HTTP), ProcessInvestigation (queue), Health
+│   ├── Models/                 # InvestigationJob / InvestigationResult records
+│   ├── Services/               # SreAgentClient, InvestigationQueue, ThreadMapStore
+│   ├── Program.cs              # DI + host wiring
+│   ├── host.json               # Functions host config (15-min timeout, queue tuning)
+│   └── local.settings.json.sample
+├── iac/                        # Terraform (root + modules)
+│   ├── main.tf variables.tf outputs.tf providers.tf
+│   ├── terraform.tfvars.example
+│   └── modules/{identity,monitoring,sre_agent,rbac,bot_bridge}
+└── teams-app/                  # Teams app package
+    ├── manifest.template.json  # __BOT_APP_ID__ placeholder
+    ├── color.png / outline.png # required icons
+    └── assets/                 # icon sources (svg)
+```
+
+---
+
+## Prerequisites
+
+- An Azure subscription; you are **Owner** (or can assign roles) on it.
+- Azure SRE Agent is only available in **`swedencentral`, `eastus2`, or
+  `australiaeast`**.
+- Tooling:
+  - [Terraform](https://developer.hashicorp.com/terraform/install) `>= 1.9`
+  - [.NET SDK 8](https://dotnet.microsoft.com/download/dotnet/8.0)
+  - [Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local)
+  - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`az login`)
+- Rights to **upload/sideload a Teams app** (or a Teams admin to approve it).
+
+---
+
+## Deploy
+
+### 1. Provision infrastructure (Terraform)
+
+```bash
+cd iac
+cp terraform.tfvars.example terraform.tfvars   # fill in your values
+az login
+terraform init
+terraform apply
+```
+
+Fill in at least `subscription_id` and (optionally) `managed_resource_group_ids`
+— the resource groups you want the agent to be able to read. Capture the
+outputs you'll need next:
+
+```bash
+terraform output -raw function_app_name
+terraform output -raw bot_app_id          # = UAMI client id, used in the Teams manifest
+terraform output -raw agent_endpoint
+```
+
+> The SRE Agent is created via `azapi` with `schema_validation_enabled = false`
+> because `Microsoft.App/agents` is a preview type not yet in the typed schema.
+> Provisioning takes ~2 minutes.
+
+### 2. Deploy the Function app code
+
+```bash
+cd ../app
+func azure functionapp publish "$(terraform -chdir=../iac output -raw function_app_name)"
+```
+
+The Terraform module already sets every app setting the code reads
+(`MicrosoftAppType/Id/TenantId`, `SRE_AGENT_ENDPOINT`, `SRE_AGENT_RESOURCE_ID`,
+`SRE_AGENT_MI_CLIENT_ID`, `THREAD_MAP_TABLE`, `AzureWebJobsStorage`), so no extra
+configuration is required after publish.
+
+Verify the host is up:
+
+```bash
+curl "https://$(terraform -chdir=../iac output -raw function_app_name).azurewebsites.net/api/health"
+# {"status":"ready","service":"sre-agent-teams-bridge"}
+```
+
+### 3. Package and install the Teams app
+
+```bash
+cd ../teams-app
+# Substitute the bot app id (= bot_app_id output) into the manifest.
+sed "s/__BOT_APP_ID__/$(terraform -chdir=../iac output -raw bot_app_id)/g" \
+  manifest.template.json > manifest.json
+
+# Zip the manifest + icons into an installable package.
+zip -j sre-agent-teams.zip manifest.json color.png outline.png
+```
+
+Upload `sre-agent-teams.zip` in Teams (**Apps → Manage your apps → Upload a
+custom app**) or have a Teams admin publish it to your org catalog. Add the app
+to a channel or chat, then `@mention` it.
+
+---
+
+## Configuration reference
+
+### Terraform variables (root)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `subscription_id` | — (required) | Target subscription GUID. |
+| `location` | `eastus2` | `swedencentral` \| `eastus2` \| `australiaeast`. |
+| `resource_group_name` | `rg-sre-agent-teams` | RG to create or reuse. |
+| `create_resource_group` | `true` | Set `false` to use an existing RG. |
+| `name_prefix` | `sreagent` | 3–12 lowercase alphanumerics for resource names. |
+| `agent_name` | `sre-agent-teams` | SRE Agent resource name. |
+| `managed_resource_group_ids` | `[]` | RG IDs the agent may read/investigate. |
+| `approved_group_object_id` | `""` | Entra group granted *SRE Agent Standard User*. |
+| `action_mode` | `ReadOnly` | `ReadOnly` \| `Review` \| `Automatic`. |
+| `access_level` | `Low` | `Low` \| `High`. |
+| `deploy_teams_bridge` | `true` | Toggle the Bot + Function + Storage bridge. |
+| `bot_display_name` | `SRE Agent Teams Bot` | Azure Bot display name. |
+| `bot_sku` | `F0` | `F0` (free) \| `S1`. |
+| `log_analytics_retention_days` | `30` | Workspace retention. |
+
+### Function app settings (set by Terraform)
+
+| Setting | Meaning |
+| --- | --- |
+| `MicrosoftAppType` | `UserAssignedMSI`. |
+| `MicrosoftAppId` | Bridge UAMI **client** id (also the bot app id). |
+| `MicrosoftAppTenantId` | Tenant GUID. |
+| `SRE_AGENT_ENDPOINT` | Agent data-plane URL (`*.azuresre.ai`). Validated at startup. |
+| `SRE_AGENT_RESOURCE_ID` | Agent ARM resource ID (agent name parsed from it). |
+| `SRE_AGENT_MI_CLIENT_ID` | UAMI client id used to fetch the data-plane token. |
+| `THREAD_MAP_TABLE` | Table name (default `threadmap`). |
+| `AzureWebJobsStorage` | Storage connection string (queue + table + host state). |
+
+---
+
+## Using the bot
+
+| Action | What happens |
+| --- | --- |
+| `@sre-agent why is AKS CPU high?` | Starts (or continues) an investigation and posts the findings back. |
+| `@sre-agent /start` | Clears the mapped thread and starts a **fresh** conversation. |
+| `@sre-agent /start <question>` | Starts a fresh conversation seeded with `<question>`. |
+| `@sre-agent` (no text) | Replies with usage help. |
+
+Follow-up `@mention`s in the same Teams conversation continue the same SRE Agent
+thread, preserving context.
+
+---
+
+## Security
+
+- **Read-only by default** — `action_mode = ReadOnly`, `access_level = Low`. The
+  agent surfaces findings and recommendations but takes no action.
+- **No secrets / no app registration** — the bot and the data-plane caller both
+  use a User-Assigned Managed Identity. There is no client secret to rotate.
+- **Least-privilege RBAC** — the agent identity gets subscription `Reader` plus
+  `Monitoring Reader`, `Log Analytics Reader`, and `AKS Cluster User` only on the
+  resource groups you list in `managed_resource_group_ids`. The bridge identity
+  gets *SRE Agent Standard User* on the agent and data roles only on its own
+  storage account.
+- **Access gating** — grant an Entra security group via `approved_group_object_id`
+  to restrict who may invoke the agent.
+- **Endpoint validation** — `SreAgentClient` refuses any endpoint that is not
+  HTTPS under `*.azuresre.ai`.
+- **Storage hardening** — TLS 1.2 minimum, no public blob access, private
+  deployment container.
+
+> The `/api/messages` endpoint is `AuthorizationLevel.Anonymous` by design; it is
+> protected by **Bot Framework channel authentication** (JWT from the Bot
+> Service), not a function key.
+
+---
+
+## Cost
+
+Baseline footprint is intentionally small: Flex Consumption Functions (pay per
+execution), a Standard LRS storage account, Bot Service `F0` (free), and a
+Log Analytics/App Insights workspace (pay per GB ingested, 30-day retention).
+The dominant variable cost is **SRE Agent unit consumption**, capped by
+`monthly_agent_unit_limit` (default `10000`).
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause / fix |
+| --- | --- |
+| Bot never replies in Teams | Confirm the Function code is deployed (`/api/health` returns `ready`) and the manifest `botId` matches `bot_app_id`. |
+| `SRE_AGENT_ENDPOINT must be an HTTPS URL under *.azuresre.ai` | App setting missing/incorrect — re-check Terraform outputs. |
+| `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token audience is wrong (should be `https://azuresre.dev`). Allow a few minutes for role propagation. |
+| "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
+| Investigation times out | Complex investigations may exceed the 10-minute cap; re-run or split the question. |
+| Teams upload blocked | Custom app upload disabled in tenant — ask a Teams admin to approve/publish. |
+
+Logs: **Application Insights** (transaction search / live metrics) attached to
+both the agent and the Function app.
+
+---
+
+## Teardown
+
+```bash
+cd iac
+terraform destroy
+```
+
+Then remove the custom Teams app from **Manage your apps** (and the org catalog
+if published).
+
+> If the SRE Agent ever gets wedged in `provisioningState = Failed` (e.g. after a
+> manual portal VNet change), destroy may block on the agent resource while
+> completing the rest. Retry after a few minutes or clear the agent from the
+> portal.
+
+---
+
+## Known limitations
+
+- The native Teams `@mention` thread source is not used; this bridge is the
+  supported fallback until Microsoft documents native inbound setup.
+- The SRE Agent is provisioned against a **preview** API
+  (`Microsoft.App/agents@2025-05-01-preview`) with schema validation disabled —
+  re-verify the body after API upgrades.
+- One investigation runs at a time per conversation (queue `batchSize = 1`).
+- Responses longer than 24k characters are truncated in the Teams reply.

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.22/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.22",
+  "version": "1.0.2",
+  "id": "__BOT_APP_ID__",
+  "developer": {
+    "name": "SRE Agent Teams Bridge",
+    "websiteUrl": "https://azure.microsoft.com/products/sre-agent",
+    "privacyUrl": "https://privacy.microsoft.com/privacystatement",
+    "termsOfUseUrl": "https://www.microsoft.com/servicesagreement"
+  },
+  "name": {
+    "short": "SRE Agent",
+    "full": "Azure SRE Agent"
+  },
+  "description": {
+    "short": "Investigate Azure reliability issues from Teams.",
+    "full": "Tag SRE Agent in a Teams conversation to start a read-only Azure SRE Agent investigation and receive the findings in the same conversation."
+  },
+  "icons": {
+    "outline": "outline.png",
+    "color": "color.png"
+  },
+  "accentColor": "#0078D4",
+  "bots": [
+    {
+      "botId": "__BOT_APP_ID__",
+      "scopes": ["personal", "team", "groupChat"],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["personal", "team", "groupChat"],
+          "commands": [
+            {
+              "title": "investigate",
+              "description": "Investigate an Azure reliability issue"
+            },
+            {
+              "title": "/start",
+              "description": "Start a new SRE Agent conversation"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": []
+}

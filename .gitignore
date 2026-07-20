@@ -1,0 +1,57 @@
+# ---------------------------------------------------------------------------
+# Terraform
+# ---------------------------------------------------------------------------
+# Local state can contain secrets (connection strings, keys) — never commit it.
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+
+# Real variable values (subscription IDs, group object IDs, etc.).
+# Commit terraform.tfvars.example instead.
+terraform.tfvars
+*.auto.tfvars
+
+# Plan output can contain sensitive values.
+*.tfplan
+tfplan
+sre-reader.tfplan
+
+# Provider plugins, module cache, lock CLI logs.
+**/.terraform/*
+crash.log
+crash.*.log
+
+# Keep the provider lock file so builds are reproducible.
+!.terraform.lock.hcl
+
+# ---------------------------------------------------------------------------
+# .NET / Azure Functions
+# ---------------------------------------------------------------------------
+[Bb]in/
+[Oo]bj/
+publish/
+*.user
+project.lock.json
+.vs/
+
+# Azure Functions local settings hold secrets — use the sample instead.
+local.settings.json
+
+# ---------------------------------------------------------------------------
+# Teams app packaging artifacts
+# ---------------------------------------------------------------------------
+# Packaged app zip is generated from manifest.json + icons.
+teams-app/*.zip
+
+# Screenshots / scratch captures (keep the color.png + outline.png icons).
+teams-app/Screenshot*.png
+
+# The generated manifest carries the deployed bot's app id; ship the template.
+teams-app/manifest.json
+
+# ---------------------------------------------------------------------------
+# Tooling / OS
+# ---------------------------------------------------------------------------
+.DS_Store
+.playwright-mcp/
+*.log

@@ -1,0 +1,92 @@
+data "azurerm_client_config" "current" {}
+
+locals {
+  resource_group_name = var.create_resource_group ? azurerm_resource_group.this[0].name : data.azurerm_resource_group.existing[0].name
+  resource_group_id   = var.create_resource_group ? azurerm_resource_group.this[0].id : data.azurerm_resource_group.existing[0].id
+}
+
+resource "azurerm_resource_group" "this" {
+  count = var.create_resource_group ? 1 : 0
+
+  name     = var.resource_group_name
+  location = var.location
+  tags     = var.tags
+}
+
+data "azurerm_resource_group" "existing" {
+  count = var.create_resource_group ? 0 : 1
+
+  name = var.resource_group_name
+}
+
+module "identity" {
+  source = "./modules/identity"
+
+  name_prefix         = var.name_prefix
+  resource_group_name = local.resource_group_name
+  location            = var.location
+  tags                = var.tags
+}
+
+module "monitoring" {
+  source = "./modules/monitoring"
+
+  name_prefix         = var.name_prefix
+  resource_group_name = local.resource_group_name
+  location            = var.location
+  retention_days      = var.log_analytics_retention_days
+  tags                = var.tags
+}
+
+# Grant the agent identity Reader across the subscription, plus specialized
+# read-only roles on any explicitly managed resource groups.
+module "rbac" {
+  source = "./modules/rbac"
+
+  agent_principal_id         = module.identity.principal_id
+  subscription_id            = data.azurerm_client_config.current.subscription_id
+  managed_resource_group_ids = var.managed_resource_group_ids
+  agent_id                   = module.sre_agent.id
+  approved_group_object_id   = var.approved_group_object_id
+}
+
+module "sre_agent" {
+  source = "./modules/sre_agent"
+
+  agent_name                 = var.agent_name
+  resource_group_id          = local.resource_group_id
+  location                   = var.location
+  identity_id                = module.identity.id
+  managed_resource_group_ids = var.managed_resource_group_ids
+  action_mode                = var.action_mode
+  access_level               = var.access_level
+  default_model_provider     = var.default_model_provider
+  default_model_name         = var.default_model_name
+  upgrade_channel            = var.upgrade_channel
+  application_insights_id    = module.monitoring.application_insights_id
+  monthly_agent_unit_limit   = var.monthly_agent_unit_limit
+  tags                       = var.tags
+}
+
+# Teams <-> SRE Agent bridge: Bot Service (Teams channel) -> Flex Consumption
+# Function App (Bot Framework handler + Durable orchestrator) -> Storage table
+# thread map. The bridge lets users @mention the bot in Teams to start an SRE
+# investigation and get the result posted back into the conversation.
+module "bot_bridge" {
+  source = "./modules/bot_bridge"
+  count  = var.deploy_teams_bridge ? 1 : 0
+
+  name_prefix         = var.name_prefix
+  resource_group_name = local.resource_group_name
+  resource_group_id   = local.resource_group_id
+  location            = var.location
+  tenant_id           = data.azurerm_client_config.current.tenant_id
+  tags                = var.tags
+
+  bot_display_name = var.bot_display_name
+  bot_sku          = var.bot_sku
+
+  sre_agent_id                           = module.sre_agent.id
+  sre_agent_endpoint                     = module.sre_agent.agent_endpoint
+  application_insights_connection_string = module.monitoring.application_insights_connection_string
+}
