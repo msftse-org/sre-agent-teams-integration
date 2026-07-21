@@ -247,10 +247,10 @@ All resources are deployed into a single resource group (default
 | Resource | Terraform module | Purpose |
 | --- | --- | --- |
 | Resource group | root `main.tf` | Container for the solution (optional — can reuse existing). |
-| User-assigned managed identity (agent) | `modules/identity` | Identity the SRE Agent uses to read resources. |
-| Log Analytics workspace | `modules/monitoring` | Backing store for Application Insights. |
-| Application Insights (workspace-based) | `modules/monitoring` | Tracing for the agent and the Function app. |
-| Azure SRE Agent (`Microsoft.App/agents`) | `modules/sre_agent` | The read-only reliability agent (provisioned via `azapi`, preview API `2025-05-01-preview`). |
+| User-assigned managed identity (agent) | `modules/identity` | Identity created for a new SRE Agent; omitted when reusing an existing agent. |
+| Log Analytics workspace | `modules/monitoring` | Backing store created for Application Insights, or replaced by an existing workspace. |
+| Application Insights (workspace-based) | `modules/monitoring` | Created or reused tracing component for the agent and Function app. |
+| Azure SRE Agent (`Microsoft.App/agents`) | `modules/sre_agent` | Created through `azapi` with preview API `2025-05-01-preview`, or read from an existing resource ID. |
 | Role assignments | `modules/rbac` | Subscription `Reader` + read-only roles on managed RGs; optional Entra group → *SRE Agent Standard User*. |
 | User-assigned managed identity (bridge) | `modules/bot_bridge` | Bot identity **and** SRE data-plane caller (no app registration needed). |
 | Storage account (+ queue, table, blob) | `modules/bot_bridge` | Function runtime, investigation queue, Teams↔SRE thread map. |
@@ -346,6 +346,48 @@ terraform output -raw agent_endpoint
 > because `Microsoft.App/agents` is a preview type not yet in the typed schema.
 > Provisioning takes ~2 minutes.
 
+#### Reuse existing resources
+
+The default configuration creates the SRE Agent, Application Insights, and Log
+Analytics workspace. To connect the Teams bridge to an existing SRE Agent:
+
+```hcl
+create_sre_agent      = false
+existing_sre_agent_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/agents/<agent-name>"
+```
+
+Terraform reads the existing agent's endpoint and resource ID. It does not
+create or modify that agent's identity or diagnostic RBAC; the existing agent
+owner must maintain its Azure and workload permissions.
+
+To reuse an existing Application Insights component and its current Log
+Analytics workspace linkage:
+
+```hcl
+create_application_insights                       = false
+existing_application_insights_name                = "appi-existing"
+existing_application_insights_resource_group_name = "rg-monitoring"
+```
+
+Alternatively, create a new Application Insights component backed by an
+existing Log Analytics workspace:
+
+```hcl
+create_application_insights = true
+
+create_log_analytics_workspace      = false
+existing_log_analytics_workspace_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<workspace-name>"
+```
+
+When `create_application_insights = false`, the Log Analytics creation switch
+and workspace ID are ignored because the existing component retains its own
+workspace association. The deploying identity needs read access to every BYO
+resource.
+
+> Changing an existing deployment from managed resources to BYO resources can
+> cause Terraform to destroy resources it previously created. Save and review
+> the complete plan before applying such a transition.
+
 ### 2. Deploy the Function app code
 
 ```bash
@@ -402,6 +444,13 @@ to a channel or chat, then `@mention` it.
 | `create_resource_group` | `true` | Set `false` to use an existing RG. |
 | `name_prefix` | `sreagent` | 3–12 lowercase alphanumerics for resource names. |
 | `agent_name` | `sre-agent-teams` | SRE Agent resource name. |
+| `create_sre_agent` | `true` | Set `false` to reuse an existing SRE Agent without managing its identity or diagnostic RBAC. |
+| `existing_sre_agent_id` | `""` | Full `Microsoft.App/agents` resource ID required when `create_sre_agent = false`. |
+| `create_application_insights` | `true` | Set `false` to reuse an existing Application Insights component. |
+| `existing_application_insights_name` | `""` | Existing component name required when Application Insights creation is disabled. |
+| `existing_application_insights_resource_group_name` | `""` | Resource group containing the existing Application Insights component. |
+| `create_log_analytics_workspace` | `true` | Set `false` to back a newly created Application Insights component with an existing workspace. |
+| `existing_log_analytics_workspace_id` | `""` | Full workspace resource ID required when creating Application Insights without a new workspace. |
 | `managed_resource_group_ids` | `[]` | RG IDs the agent may read/investigate. |
 | `manage_all_resource_groups` | `false` | Discover all current RGs and use subscription-scoped alert routing and inherited read-only roles. |
 | `approved_group_object_id` | `""` | Entra group granted *SRE Agent Standard User*. |
@@ -476,7 +525,9 @@ thread, preserving context.
   assigned once at subscription scope and inherited by every resource group.
   The bridge identity
   gets *SRE Agent Standard User* on the agent and data roles only on its own
-  storage account.
+  storage account. For an existing SRE Agent, its identity and diagnostic RBAC
+  remain externally managed; this configuration still grants the bridge access
+  to the agent.
 - **Access gating** — grant an Entra security group via `approved_group_object_id`
   to restrict who may invoke the agent.
 - **Endpoint validation** — `SreAgentClient` refuses any endpoint that is not
@@ -531,6 +582,10 @@ both the agent and the Function app.
 cd iac
 terraform destroy
 ```
+
+Resources supplied through BYO variables are data sources and are not deleted
+by `terraform destroy`. Resources that this configuration created remain in its
+state and are destroyed normally.
 
 Then remove the custom Teams app from **Manage your apps** (and the org catalog
 if published).

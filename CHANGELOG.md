@@ -2,6 +2,12 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-21 — Bring-your-own SRE and monitoring documentation
+
+- Documented reuse of an existing Azure SRE Agent, including endpoint discovery and preservation of its externally managed identity and diagnostic RBAC.
+- Documented reuse of an existing Application Insights component or an existing Log Analytics workspace backing a newly created component.
+- Added the BYO Terraform variables, supported combinations, ownership boundaries, and lifecycle warning to `AGENT.md` and `README.md`.
+
 ### 2026-07-21 — Teams identity and end-to-end alert validation
 
 - Added robust Teams mention/command normalization and authenticated conversation-member lookup when incoming activities omit the sender's Entra object ID.
