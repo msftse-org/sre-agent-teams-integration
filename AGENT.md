@@ -54,6 +54,12 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 | Azure SRE Agent | Performs read-only Azure investigations through its own managed identity. |
 | Application Insights | Receives Function and agent telemetry used for correlation and troubleshooting. |
 
+The SRE Agent and monitoring modules support both managed and bring-your-own
+(BYO) resources. In BYO agent mode, Terraform reads the existing agent's ARM
+resource and data-plane endpoint but does not create its identity or manage that
+identity's diagnostic RBAC. In BYO Application Insights mode, Terraform reads
+the existing component and retains its existing Log Analytics workspace link.
+
 ## Key decisions
 
 - Use a custom Bot Service and Function bridge because native Teams onboarding requires interactive OAuth that may be blocked by Conditional Access.
@@ -66,6 +72,7 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 - Classify tool failures from explicit status, error detail, and authorization evidence. A kubectl event with `status=Cancelled`, forbidden output, and `requiredScopes` becomes a permission warning even when `error` is null.
 - Deduplicate warnings and append them under `Issues encountered` in the final response.
 - Provision the preview `Microsoft.App/agents@2025-05-01-preview` resource through `azapi` with schema validation disabled.
+- Keep BYO resource ownership explicit through `create_*` switches. Existing SRE Agent identity/RBAC and existing Application Insights workspace linkage remain externally managed; the bridge still receives the resolved agent endpoint, resource ID, and telemetry connection string.
 
 ## RBAC model
 
@@ -79,6 +86,11 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 
 Subscription Reader supports ARM discovery but does not grant the AKS `listClusterUserCredential` action. Workload-level kubectl checks require `Azure Kubernetes Service Cluster User Role` at the affected cluster or a containing resource group, plus any in-cluster authorization required by that cluster's RBAC mode.
 
+When `create_sre_agent = false`, the first two rows are not managed by this
+configuration. The existing agent owner remains responsible for its identity
+and Azure/workload authorization. Bridge and optional approved-group role
+assignments remain managed at the existing agent resource scope.
+
 ## Configuration
 
 - Terraform version: `>= 1.9.0`.
@@ -87,6 +99,10 @@ Subscription Reader supports ARM discovery but does not grant the AKS `listClust
 - Queue concurrency: one message at a time per Function host (`batchSize = 1`).
 - Default SRE posture: `action_mode = ReadOnly`, `access_level = Low`.
 - Every Terraform-created resource inherits `SecurityControl=Ignore` from the default tags.
+- BYO SRE Agent: set `create_sre_agent = false` and provide a full `existing_sre_agent_id`.
+- BYO Application Insights: set `create_application_insights = false` and provide `existing_application_insights_name` plus `existing_application_insights_resource_group_name`; its existing workspace linkage is retained.
+- Existing Log Analytics with new Application Insights: leave `create_application_insights = true`, set `create_log_analytics_workspace = false`, and provide `existing_log_analytics_workspace_id`.
+- Changing a managed resource's `create_*` switch to BYO removes the formerly managed resource from this configuration. Always review a saved Terraform plan before applying that transition.
 
 ## Conventions
 
