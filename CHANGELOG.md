@@ -2,6 +2,14 @@
 
 Append-only internal history of implementation and infrastructure changes, newest entry first.
 
+### 2026-07-21 — Teams identity and end-to-end alert validation
+
+- Added robust Teams mention/command normalization and authenticated conversation-member lookup when incoming activities omit the sender's Entra object ID.
+- Corrected direct-user authorization to use the Entra object ID returned for the Teams account rather than assuming it matches the active Azure CLI account.
+- Rebuilt and validated Teams package `1.0.5` so both manifest `id` and `botId` use the deployed bot application ID.
+- Validated destination persistence, Action Group delivery, Function ingress, Sev2 queueing, SRE investigation, RCA delivery, Resolved notification, and suppression of a second investigation.
+- Confirmed 13 xUnit tests pass and the deployed Function health endpoint reports `ready`.
+
 ### 2026-07-21 — Distribution-list alert authorization
 
 - Added transitive Entra group and distribution-list membership authorization for `/subscribe-alerts` and `/unsubscribe-alerts`.

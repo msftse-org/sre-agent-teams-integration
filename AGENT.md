@@ -13,7 +13,7 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 │   ├── Bot/                   # Bot Framework adapter and activity handler
 │   ├── Functions/             # HTTP, queue worker, and health functions
 │   ├── Models/                # Queue, result, and progress records
-│   ├── Services/              # SRE client, queue, and thread map
+│   ├── Services/              # SRE, alert orchestration/state, Teams identity, and queues
 │   ├── Program.cs             # Host and dependency injection setup
 │   ├── SreAgentTeamsBridge.csproj
 │   ├── host.json              # Function timeout and queue settings
@@ -33,7 +33,7 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
 │   └── variables.tf
-├── tests/                     # xUnit parser and alert-flow tests
+├── tests/                     # xUnit parser, authorization, command, and alert-flow tests
 │   └── SreAgentTeamsBridge.Tests/
 └── teams-app/                 # Teams app package sources
     ├── assets/                # SVG icon sources
@@ -50,9 +50,9 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 | --- | --- |
 | Azure Bot Service | Receives Teams activities and authenticates them with Bot Framework. |
 | Azure Monitor Action Group | Sends common-schema Fired and Resolved events to the Function-key-protected alert ingress. |
-| Alert processing rule | Adds the SRE Action Group to configured severities under managed resource-group scopes. |
+| Alert processing rule | Adds the SRE Action Group to configured severities at subscription scope in all-RG mode or selected resource-group scopes in explicit mode. |
 | `AlertIngress` Function | Validates, filters, deduplicates, announces, and queues Azure Monitor alert events. |
-| `Messages` Function | Removes the bot mention and enqueues an investigation without holding the Teams HTTP request open. |
+| `Messages` Function | Normalizes Teams mentions and commands, authorizes alert destination changes, and enqueues manual investigations without holding the Teams HTTP request open. |
 | Storage queue | Decouples Teams acknowledgement from investigations that may run for minutes. |
 | `ProcessInvestigation` Function | Starts or continues an SRE thread, polls it, sends proactive progress, and posts the final answer. |
 | Table Storage | Maps Teams conversations, alert destinations, deduplicated events, SRE alert threads, and concurrency leases. |
@@ -67,6 +67,7 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 - Route Azure Monitor alerts through a common-schema Action Group and a scoped alert processing rule; do not create or mutate alert rules.
 - In all-RG mode, discover current resource groups for the SRE knowledge graph while using subscription scope for alert routing and inherited diagnostic RBAC. This covers future RG alerts immediately; rerunning Terraform refreshes the knowledge-graph inventory.
 - Require an allowlisted Entra user or transitive member of a configured Entra group/DL to register one proactive Teams destination with `/subscribe-alerts`.
+- Resolve the sender from the authenticated Teams conversation member record when an activity omits `From.AadObjectId`; fail closed if Bot Connector cannot return a verified Entra object ID. The Teams account object ID can differ from the operator's active Azure CLI account.
 - Check group membership through Microsoft Graph in batches of 20 using the bridge UAMI and least-privileged `User.ReadBasic.All` plus `GroupMember.Read.All`; fail closed on Graph errors.
 - Deduplicate Action Group retries and use one SRE thread per Azure alert ID. Resolved events notify Teams without starting a second investigation.
 - Bound alert-triggered agent calls with three Table Storage lease slots and retain incident metadata for 30 days.
@@ -109,3 +110,4 @@ Subscription Reader supports ARM discovery but does not grant the AKS `listClust
 - Keep user-facing setup in `README.md`, dated work history in `CHANGELOG.md`, and architectural rationale here.
 - Validate application changes with `dotnet build` and a behavior-scoped check when message parsing or polling changes.
 - Deploy the bridge with `func azure functionapp publish <function-app> --dotnet-isolated`.
+- Validate automatic alerts in two stages: use the Azure Monitor Action Group test for transport, then a stateful Sev0-Sev2 alert (or controlled common-schema pair) for Fired, RCA, and Resolved lifecycle behavior.

@@ -1,9 +1,10 @@
 # SRE Agent ↔ Microsoft Teams Integration
 
 Trigger an **Azure SRE Agent** investigation directly from Microsoft Teams by
-`@mention`-ing a bot, and get the agent's findings posted back into the same
-conversation. The solution ships as Infrastructure-as-Code (Terraform) plus a
-.NET 8 Azure Functions bridge and a Teams app package.
+`@mention`-ing a bot, or automatically investigate qualifying Azure Monitor
+alerts and post their progress, RCA, and resolution into one Teams
+conversation. The solution ships as Infrastructure-as-Code (Terraform), a .NET
+8 Azure Functions bridge, and a Teams app package.
 
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
@@ -146,6 +147,22 @@ updates, and the final response under **Root cause analysis**. Alert-triggered
 investigations use a separate SRE thread per Azure alert ID and a distributed
 three-slot lease by default, so an alert storm cannot start unbounded agent work.
 
+```mermaid
+flowchart TD
+  A[Azure Monitor alert: Sev0-Sev2] --> P[Alert processing rule]
+  P --> G[Action Group]
+  G --> I[Function /api/alerts]
+  I --> D{New lifecycle event?}
+  D -->|Duplicate| X[Ignore retry]
+  D -->|Fired| T[Notify Teams]
+  T --> Q[Queue investigation]
+  Q --> W[Investigation worker]
+  W --> S[Azure SRE Agent]
+  S --> R[Progress and RCA in Teams]
+  D -->|Resolved| Z[Notify Teams and mark Resolved]
+  Z --> N[No second investigation]
+```
+
 Enable the flow in `terraform.tfvars`:
 
 ```hcl
@@ -161,9 +178,15 @@ alert_subscriber_aad_group_ids = [
 ```
 
 Either list may be empty, but at least one user or group/DL ID is required when
-alert investigations are enabled. Group membership checks are transitive and
-support groups provisioned in Microsoft Entra ID. Find a mail-enabled group or
-distribution-list object ID with:
+alert investigations are enabled. Use the object ID of the account that signs
+in to **Teams**. It may differ from the identity currently selected in Azure
+CLI, especially across tenants or guest/member accounts. The bridge resolves a
+missing activity object ID through the authenticated Bot Connector conversation
+member record and still fails closed if no verified Entra identity is available.
+
+Group membership checks are transitive and support groups provisioned in
+Microsoft Entra ID. Find a mail-enabled group or distribution-list object ID
+with:
 
 ```bash
 az ad group list \
@@ -187,12 +210,32 @@ After applying Terraform, deploying the Function code, and installing Teams app
 package `1.0.5` or newer, run this once in the destination conversation:
 
 ```text
-@SRE-Agent-Bot /subscribe-alerts
+/subscribe-alerts
+```
+
+Expected response:
+
+```text
+This conversation will receive Azure alert notifications, investigation progress, and RCA results.
 ```
 
 The processing rule routes existing matching alert rules; it does not create
 metric or log alert rules. Azure Monitor only sends Resolved notifications for
 alert types configured to resolve and emit state transitions.
+
+### Validate the alert flow
+
+1. In Azure Monitor, test `ag-sreagent-sre-investigation` and confirm its Azure
+  Function receiver succeeds. This proves Action Group transport and
+  `/api/alerts` delivery, but the generated sample may not be a qualifying
+  Sev0-Sev2 incident.
+2. Fire a stateful Sev0-Sev2 alert against a non-production test resource.
+3. Confirm Teams receives the fired notification, queued/started progress, and
+  **Root cause analysis**.
+4. Resolve the same alert and confirm Teams receives the resolution update with
+  no second investigation.
+
+Azure Monitor alert processing rules can take up to 30 minutes to propagate.
 
 ---
 
@@ -229,7 +272,7 @@ All resources are deployed into a single resource group (default
 │   ├── Bot/                   # Bot Framework adapter and activity handler
 │   ├── Functions/             # HTTP, queue worker, and health functions
 │   ├── Models/                # Queue, result, and progress records
-│   ├── Services/              # SRE client, queue, and thread map
+│   ├── Services/              # SRE, alert orchestration/state, Teams identity, and queues
 │   ├── Program.cs             # Host and dependency injection setup
 │   ├── SreAgentTeamsBridge.csproj
 │   ├── host.json              # Function timeout and queue settings
@@ -249,7 +292,7 @@ All resources are deployed into a single resource group (default
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
 │   └── variables.tf
-├── tests/                     # xUnit parser and alert-flow tests
+├── tests/                     # xUnit parser, authorization, command, and alert-flow tests
 │   └── SreAgentTeamsBridge.Tests/
 └── teams-app/                 # Teams app package sources
     ├── assets/                # SVG icon sources
@@ -307,7 +350,9 @@ terraform output -raw agent_endpoint
 
 ```bash
 cd ../app
-func azure functionapp publish "$(terraform -chdir=../iac output -raw function_app_name)"
+func azure functionapp publish \
+  "$(terraform -chdir=../iac output -raw function_app_name)" \
+  --dotnet-isolated
 ```
 
 The Terraform module already sets every app setting the code reads
@@ -331,7 +376,12 @@ sed "s/__BOT_APP_ID__/$(terraform -chdir=../iac output -raw bot_app_id)/g" \
   manifest.template.json > manifest.json
 
 # Zip the manifest + icons into an installable package.
+rm -f sre-agent-teams.zip
 zip -j sre-agent-teams.zip manifest.json color.png outline.png
+
+# Confirm no template token remains and both IDs match.
+unzip -p sre-agent-teams.zip manifest.json | \
+  jq '{version, id, botId: .bots[0].botId}'
 ```
 
 Upload `sre-agent-teams.zip` in Teams (**Apps → Manage your apps → Upload a
@@ -462,7 +512,8 @@ The dominant variable cost is **SRE Agent unit consumption**, capped by
 | "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
 | Investigation times out | Complex investigations may exceed the 10-minute cap; re-run or split the question. |
 | Alert fires but Teams receives nothing | Confirm `enable_alert_investigations=true`, deploy the latest Function code, and run `/subscribe-alerts` as an authorized user or group/DL member. |
-| `/subscribe-alerts` says unauthorized | Add the caller's user ID to `alert_subscriber_aad_object_ids` or an Entra group/DL ID to `alert_subscriber_aad_group_ids`, apply Terraform, and deploy the Function. Check Graph authorization errors in Application Insights. |
+| `/subscribe-alerts` says unauthorized | Configure the object ID of the account signed in to Teams, which may differ from the active Azure CLI identity. Alternatively configure an Entra group/DL containing that Teams identity. Apply Terraform and deploy the Function; check Bot Connector or Graph authorization errors in Application Insights. |
+| Teams package validation reports `__BOT_APP_ID__` | Rebuild the ZIP from the generated `manifest.json`. Confirm both top-level `id` and `bots[0].botId` match `terraform output -raw bot_app_id`. |
 | Duplicate alerts do not start another investigation | Expected: Action Group retries are deduplicated by alert ID, condition, and lifecycle timestamps. |
 | Teams shows progress but no portal-style **Grant permissions** button | Teams receives text activities, not the SRE portal's interactive OBO control. Grant the SRE Agent identity the required Azure role, then retry. |
 | Workload-health checks report forbidden kubeconfig access | Subscription `Reader` does not include AKS `listClusterUserCredential`. Enable `manage_all_resource_groups`, add the cluster RG to `managed_resource_group_ids`, or grant `Azure Kubernetes Service Cluster User Role` at a containing scope. The cluster may also require Kubernetes/Azure RBAC authorization for the requested read operations. |
