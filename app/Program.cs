@@ -26,6 +26,7 @@ var host = new HostBuilder()
             });
         });
         services.AddHttpClient<IAlertSubscriberAuthorizer, AlertSubscriberAuthorizer>();
+        services.AddSingleton<ITeamsUserIdentityResolver, TeamsUserIdentityResolver>();
 
         services.AddSingleton<BotFrameworkAuthentication, ConfigurationBotFrameworkAuthentication>();
         services.AddSingleton<CloudAdapter, AdapterWithErrorHandler>();

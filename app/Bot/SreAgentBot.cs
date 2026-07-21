@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SreAgentTeamsBridge.Models;
 using SreAgentTeamsBridge.Services;
+using System.Text.RegularExpressions;
 
 namespace SreAgentTeamsBridge.Bot;
 
@@ -12,8 +13,13 @@ public sealed class SreAgentBot(
     ThreadMapStore threadMap,
     IAlertDestinationStore alertDestinations,
     IAlertSubscriberAuthorizer alertSubscriberAuthorizer,
+    ITeamsUserIdentityResolver teamsUserIdentityResolver,
     ILogger<SreAgentBot> logger) : ActivityHandler
 {
+    private static readonly Regex LeadingTeamsMention = new(
+        @"^\s*<at>[^<]*</at>\s*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     protected override async Task OnMessageActivityAsync(
         ITurnContext<IMessageActivity> turnContext,
         CancellationToken cancellationToken)
@@ -69,7 +75,9 @@ public sealed class SreAgentBot(
         string command,
         CancellationToken cancellationToken)
     {
-        var userId = turnContext.Activity.From?.AadObjectId;
+        var userId = await teamsUserIdentityResolver.ResolveAadObjectIdAsync(
+            turnContext,
+            cancellationToken);
         if (!await alertSubscriberAuthorizer.IsAuthorizedAsync(userId, cancellationToken))
         {
             await turnContext.SendActivityAsync(
@@ -106,18 +114,30 @@ public sealed class SreAgentBot(
         }
     }
 
-    private static string RemoveBotMention(IMessageActivity activity)
+    internal static string RemoveBotMention(IMessageActivity activity)
     {
         var text = activity.Text ?? string.Empty;
         var mentions = activity.Entities?
             .Where(entity => string.Equals(entity.Type, "mention", StringComparison.OrdinalIgnoreCase))
             .Select(entity => entity.GetAs<Mention>())
-            .Where(mention => mention?.Mentioned?.Id == activity.Recipient?.Id)
+            .Where(mention => mention is not null)
             .ToList() ?? [];
 
-        return mentions.Aggregate(text, (current, mention) =>
-            string.IsNullOrWhiteSpace(mention.Text)
-                ? current
-                : current.Replace(mention.Text, string.Empty, StringComparison.OrdinalIgnoreCase));
+        foreach (var mention in mentions)
+        {
+            if (string.IsNullOrWhiteSpace(mention.Text))
+            {
+                continue;
+            }
+
+            var isRecipient = mention.Mentioned?.Id == activity.Recipient?.Id;
+            var isLeading = text.TrimStart().StartsWith(mention.Text, StringComparison.OrdinalIgnoreCase);
+            if (isRecipient || isLeading)
+            {
+                text = text.Replace(mention.Text, string.Empty, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return LeadingTeamsMention.Replace(text, string.Empty);
     }
 }
