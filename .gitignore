@@ -52,6 +52,9 @@ teams-app/manifest.json
 # ---------------------------------------------------------------------------
 # Tooling / OS
 # ---------------------------------------------------------------------------
+# Internal project history is maintained locally and is not customer-facing.
+/CHANGELOG.md
+
 .DS_Store
 .playwright-mcp/
 *.log
