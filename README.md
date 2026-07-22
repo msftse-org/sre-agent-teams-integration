@@ -1,30 +1,35 @@
 # SRE Agent ↔ Microsoft Teams Integration
 
-Trigger an **Azure SRE Agent** investigation directly from Microsoft Teams by
-`@mention`-ing a bot, and get the agent's findings posted back into the same
-conversation. The solution ships as Infrastructure-as-Code (Terraform) plus a
-.NET 8 Azure Functions bridge and a Teams app package.
+Trigger an **Azure SRE Agent** investigation from Microsoft Teams by mentioning
+a bot, then receive investigation progress, findings, root-cause analysis, and
+recommended next steps in the same conversation. The solution includes
+Terraform infrastructure, a .NET 8 Azure Functions bridge, and a Microsoft
+Teams app package.
 
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
 > takes no action against your resources.
+
+> **Scope of this branch:** this `main` branch supports investigations started
+> manually from Teams. It does not include automatic Azure Monitor alert
+> ingestion or the `/subscribe-alerts` commands.
 
 ---
 
 ## Table of contents
 
 - [Why this exists](#why-this-exists)
+- [Quick start](#quick-start)
 - [Architecture](#architecture)
 - [Request flow](#request-flow)
 - [Resource inventory](#resource-inventory)
 - [Project structure](#project-structure)
 - [Prerequisites](#prerequisites)
-- [Deploy](#deploy)
-  - [1. Provision infrastructure (Terraform)](#1-provision-infrastructure-terraform)
-  - [2. Deploy the Function app code](#2-deploy-the-function-app-code)
-  - [3. Package and install the Teams app](#3-package-and-install-the-teams-app)
+- [Deployment guide](#deployment-guide)
+- [Post-deployment validation](#post-deployment-validation)
 - [Configuration reference](#configuration-reference)
 - [Using the bot](#using-the-bot)
+- [Operations](#operations)
 - [Security](#security)
 - [Cost](#cost)
 - [Troubleshooting](#troubleshooting)
@@ -58,6 +63,117 @@ Key design decisions:
   posts back via a proactive message.
 - **Multi-turn.** A Table Storage map links each Teams conversation to its SRE
   Agent thread, so follow-up questions continue the same investigation.
+
+---
+
+## Quick start
+
+Use this path when you want Terraform to create the complete solution. Detailed
+explanations and bring-your-own-resource examples follow later in this guide.
+
+### 1. Verify your tools and Azure context
+
+```bash
+terraform version
+dotnet --version
+func --version
+az version
+
+az login
+az account set --subscription "<subscription-id-or-name>"
+az account show --query '{subscription:name, subscriptionId:id, tenantId:tenantId}' -o table
+```
+
+### 2. Configure Terraform
+
+From the repository root:
+
+```bash
+cp iac/terraform.tfvars.example iac/terraform.tfvars
+```
+
+Open `iac/terraform.tfvars` and set at least:
+
+```hcl
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "eastus2"
+
+managed_resource_group_ids = [
+  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-workload-prod",
+]
+```
+
+The `managed_resource_group_ids` list identifies workloads the newly created
+SRE Agent may investigate with specialized read-only roles. Keep
+`action_mode = "ReadOnly"` and `access_level = "Low"` for the default posture.
+
+### 3. Provision Azure resources
+
+```bash
+terraform -chdir=iac init
+terraform -chdir=iac fmt -check -recursive
+terraform -chdir=iac validate
+terraform -chdir=iac plan -out=tfplan
+terraform -chdir=iac apply tfplan
+```
+
+Always review the plan before applying it. Terraform state and the saved plan
+can contain sensitive values and are intentionally ignored by Git.
+
+### 4. Publish the Function code
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet build app/SreAgentTeamsBridge.csproj
+
+pushd app
+func azure functionapp publish \
+  "$(terraform -chdir=../iac output -raw function_app_name)" \
+  --dotnet-isolated
+popd
+```
+
+### 5. Build the Teams app package
+
+```bash
+BOT_APP_ID="$(terraform -chdir=iac output -raw bot_app_id)"
+
+sed "s/__BOT_APP_ID__/${BOT_APP_ID}/g" \
+  teams-app/manifest.template.json > teams-app/manifest.json
+
+rm -f teams-app/sre-agent-teams.zip
+pushd teams-app
+zip -j sre-agent-teams.zip manifest.json color.png outline.png
+unzip -t sre-agent-teams.zip
+popd
+```
+
+The ZIP must contain exactly `manifest.json`, `color.png`, and `outline.png` at
+its root. Upload `teams-app/sre-agent-teams.zip` through **Teams → Apps → Manage
+your apps → Upload an app → Upload a custom app**, or provide it to your Teams
+administrator for publication in the organization app catalog.
+
+### 6. Test the deployment
+
+```bash
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+curl --fail-with-body \
+  "https://${FUNCTION_APP}.azurewebsites.net/api/health"
+```
+
+Expected response:
+
+```json
+{"status":"ready","service":"sre-agent-teams-bridge"}
+```
+
+Add **SRE-Agent-Bot** to a Teams chat or channel and send:
+
+```text
+@SRE-Agent-Bot investigate why the selected Azure workload is unhealthy
+```
+
+The bot should acknowledge the activity through Bot Framework, post progress
+as separate Teams messages, and eventually post the final findings.
 
 ---
 
@@ -156,7 +272,6 @@ All resources are deployed into a single resource group (default
 ```text
 .
 ├── AGENT.md                   # Internal architecture, decisions, and conventions
-├── CHANGELOG.md               # Internal append-only change history
 ├── README.md                  # Public setup and usage documentation
 ├── app/                       # .NET 8 isolated Azure Functions bridge
 │   ├── Bot/                   # Bot Framework adapter and activity handler
@@ -196,61 +311,119 @@ build output, `teams-app/manifest.json`, and the Teams ZIP are git-ignored.
 
 ## Prerequisites
 
-- An Azure subscription; you are **Owner** (or can assign roles) on it.
-- Azure SRE Agent is only available in **`swedencentral`, `eastus2`, or
-  `australiaeast`**.
-- Tooling:
-  - [Terraform](https://developer.hashicorp.com/terraform/install) `>= 1.9`
-  - [.NET SDK 8](https://dotnet.microsoft.com/download/dotnet/8.0)
-  - [Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local)
-  - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`az login`)
-- Rights to **upload/sideload a Teams app** (or a Teams admin to approve it).
+### Required tools
+
+| Tool | Minimum / expected version | Purpose |
+| --- | --- | --- |
+| [Terraform](https://developer.hashicorp.com/terraform/install) | `>= 1.9.0` | Provision Azure resources and RBAC. |
+| [.NET SDK](https://dotnet.microsoft.com/download/dotnet/8.0) | .NET 8 SDK or a newer SDK capable of building `net8.0` | Build the isolated-worker Function app. |
+| [Azure Functions Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local) | v4 | Publish the Function app. |
+| [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) | Current supported release | Authenticate and select the target subscription. |
+| `zip`, `unzip`, and `sed` | Standard command-line tools | Generate and validate the Teams package. |
+
+If a newer .NET SDK refuses to run the .NET 8 build, prefix the command with
+`DOTNET_ROLL_FORWARD=Major`, as shown in the quick start.
+
+### Azure and Teams requirements
+
+| Requirement | Why it is needed |
+| --- | --- |
+| Azure subscription | Hosts the SRE Agent and bridge resources. |
+| Supported Azure region | Azure SRE Agent currently supports `swedencentral`, `eastus2`, and `australiaeast` in this configuration. |
+| Permission to create resources | Required for the resource group, identities, monitoring, storage, Function App, and Bot Service. |
+| Permission to assign Azure roles | Required for subscription Reader, workload read roles, bridge access, and storage data roles. `Owner` is the simplest deployment role; otherwise use an equivalent custom permission set. |
+| Teams custom-app upload | Required to sideload the ZIP, or a Teams administrator must publish it. |
+| Teams and Azure in the same Entra tenant | The bot is configured as a single-tenant managed-identity bot. |
+
+### Decide what Terraform should own
+
+Before applying, choose one supported model:
+
+| Model | SRE Agent | Application Insights | Log Analytics |
+| --- | --- | --- | --- |
+| Full deployment | Create | Create | Create |
+| Existing SRE Agent | Reuse | Create or reuse | Create, reuse, or retain App Insights linkage |
+| Existing monitoring | Create or reuse | Reuse | Existing component keeps its current workspace |
+| Mixed monitoring | Create or reuse | Create | Reuse an existing workspace |
+
+When reusing resources, the deployment identity needs read access to them. A
+BYO SRE Agent must already have the identity and workload permissions needed for
+investigations.
 
 ---
 
-## Deploy
+## Deployment guide
 
-### 1. Provision infrastructure (Terraform)
+### 1. Clone and select the customer configuration
 
 ```bash
-cd iac
-cp terraform.tfvars.example terraform.tfvars   # fill in your values
+git clone <repository-url>
+cd sre-agent-teams-integration
+git status --short --branch
+```
+
+This guide describes `main`, which provides manually triggered Teams
+investigations. Confirm the branch before provisioning.
+
+### 2. Authenticate to Azure
+
+```bash
 az login
-terraform init
-terraform apply
+az account set --subscription "<subscription-id-or-name>"
+az account show --query '{subscription:name, subscriptionId:id, tenantId:tenantId}' -o table
 ```
 
-Fill in at least `subscription_id`. Add `managed_resource_group_ids` for target
-resource groups that need specialized data-plane roles such as AKS Cluster User,
-Monitoring Reader, and Log Analytics Reader. Capture the
-outputs you'll need next:
+The subscription reported by the final command must match `subscription_id` in
+Terraform.
+
+### 3. Create the variable file
 
 ```bash
-terraform output -raw function_app_name
-terraform output -raw bot_app_id          # = UAMI client id, used in the Teams manifest
-terraform output -raw agent_endpoint
+cp iac/terraform.tfvars.example iac/terraform.tfvars
 ```
 
-> The SRE Agent is created via `azapi` with `schema_validation_enabled = false`
-> because `Microsoft.App/agents` is a preview type not yet in the typed schema.
-> Provisioning takes ~2 minutes.
+`iac/terraform.tfvars` is local and ignored by Git because it normally contains
+customer-specific subscription, resource-group, and Entra object IDs.
 
-#### Reuse existing resources
+#### Option A: create all resources
 
-The default configuration creates the SRE Agent, Application Insights, and Log
-Analytics workspace. To connect the Teams bridge to an existing SRE Agent:
+Keep the default `create_*` values and set the customer subscription and target
+resource groups:
+
+```hcl
+subscription_id      = "<subscription-guid>"
+location             = "eastus2"
+resource_group_name  = "rg-sre-agent-teams"
+create_resource_group = true
+
+name_prefix = "sreagent"
+agent_name  = "sre-agent-teams"
+
+managed_resource_group_ids = [
+  "/subscriptions/<subscription-guid>/resourceGroups/<workload-rg>",
+]
+
+action_mode  = "ReadOnly"
+access_level = "Low"
+
+create_sre_agent                 = true
+create_application_insights      = true
+create_log_analytics_workspace   = true
+```
+
+#### Option B: use an existing SRE Agent
 
 ```hcl
 create_sre_agent      = false
 existing_sre_agent_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/agents/<agent-name>"
 ```
 
-Terraform reads the existing agent's endpoint and resource ID. It does not
-create or modify that agent's identity or diagnostic RBAC; the existing agent
-owner must maintain its Azure and workload permissions.
+Terraform reads the agent resource ID and data-plane endpoint, then grants the
+new bridge identity `SRE Agent Standard User` on that agent. Terraform does not
+change the existing agent's identity, managed resources, action configuration,
+or diagnostic RBAC.
 
-To reuse an existing Application Insights component and its current Log
-Analytics workspace linkage:
+#### Option C: use existing Application Insights
 
 ```hcl
 create_application_insights                       = false
@@ -258,8 +431,11 @@ existing_application_insights_name                = "appi-existing"
 existing_application_insights_resource_group_name = "rg-monitoring"
 ```
 
-Alternatively, create a new Application Insights component backed by an
-existing Log Analytics workspace:
+The existing component keeps its current Log Analytics workspace association.
+`create_log_analytics_workspace` and `existing_log_analytics_workspace_id` are
+ignored in this mode.
+
+#### Option D: create Application Insights with an existing workspace
 
 ```hcl
 create_application_insights = true
@@ -268,20 +444,49 @@ create_log_analytics_workspace      = false
 existing_log_analytics_workspace_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<workspace-name>"
 ```
 
-When `create_application_insights = false`, the Log Analytics creation switch
-and workspace ID are ignored because the existing component retains its own
-workspace association. The deploying identity needs read access to every BYO
-resource.
+Options B, C, and D may be combined.
 
-> Changing an existing deployment from managed resources to BYO resources can
-> cause Terraform to destroy resources it previously created. Save and review
-> the complete plan before applying such a transition.
+> Changing a deployed resource from `create_* = true` to BYO can make Terraform
+> propose destroying the resource it previously managed. Always inspect a saved
+> plan before applying such a transition.
 
-### 2. Deploy the Function app code
+### 4. Initialize, validate, plan, and apply
 
 ```bash
-cd ../app
-func azure functionapp publish "$(terraform -chdir=../iac output -raw function_app_name)"
+terraform -chdir=iac init
+terraform -chdir=iac fmt -check -recursive
+terraform -chdir=iac validate
+terraform -chdir=iac plan -out=tfplan
+terraform -chdir=iac show tfplan
+terraform -chdir=iac apply tfplan
+```
+
+Provisioning the preview SRE Agent can take several minutes. When the apply
+finishes, inspect the outputs:
+
+```bash
+terraform -chdir=iac output
+terraform -chdir=iac output -raw agent_provisioning_state
+terraform -chdir=iac output -raw agent_endpoint
+terraform -chdir=iac output -raw function_app_name
+terraform -chdir=iac output -raw bot_app_id
+terraform -chdir=iac output -raw messaging_endpoint
+```
+
+> The SRE Agent is created via `azapi` with `schema_validation_enabled = false`
+> because `Microsoft.App/agents` is a preview type not yet in the typed schema.
+
+### 5. Build and publish the Function app
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet restore app/SreAgentTeamsBridge.csproj
+DOTNET_ROLL_FORWARD=Major dotnet build app/SreAgentTeamsBridge.csproj --no-restore
+
+pushd app
+func azure functionapp publish \
+  "$(terraform -chdir=../iac output -raw function_app_name)" \
+  --dotnet-isolated
+popd
 ```
 
 The Terraform module already sets every app setting the code reads
@@ -292,25 +497,109 @@ configuration is required after publish.
 Verify the host is up:
 
 ```bash
-curl "https://$(terraform -chdir=../iac output -raw function_app_name).azurewebsites.net/api/health"
-# {"status":"ready","service":"sre-agent-teams-bridge"}
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+curl --fail-with-body --silent --show-error \
+  "https://${FUNCTION_APP}.azurewebsites.net/api/health"
 ```
 
-### 3. Package and install the Teams app
+List the deployed Functions:
 
 ```bash
-cd ../teams-app
-# Substitute the bot app id (= bot_app_id output) into the manifest.
-sed "s/__BOT_APP_ID__/$(terraform -chdir=../iac output -raw bot_app_id)/g" \
-  manifest.template.json > manifest.json
-
-# Zip the manifest + icons into an installable package.
-zip -j sre-agent-teams.zip manifest.json color.png outline.png
+az functionapp function list \
+  --name "${FUNCTION_APP}" \
+  --resource-group "$(terraform -chdir=iac output -raw resource_group_name)" \
+  --query '[].name' -o tsv
 ```
 
-Upload `sre-agent-teams.zip` in Teams (**Apps → Manage your apps → Upload a
-custom app**) or have a Teams admin publish it to your org catalog. Add the app
-to a channel or chat, then `@mention` it.
+Expected Functions are `Health`, `Messages`, and `ProcessInvestigation`.
+
+### 6. Generate and validate the Teams package
+
+```bash
+BOT_APP_ID="$(terraform -chdir=iac output -raw bot_app_id)"
+
+sed "s/__BOT_APP_ID__/${BOT_APP_ID}/g" \
+  teams-app/manifest.template.json > teams-app/manifest.json
+
+if grep -q '__BOT_APP_ID__' teams-app/manifest.json; then
+  echo 'Unresolved bot ID placeholder'
+  exit 1
+fi
+
+rm -f teams-app/sre-agent-teams.zip
+pushd teams-app
+zip -j sre-agent-teams.zip manifest.json color.png outline.png
+unzip -t sre-agent-teams.zip
+unzip -Z1 sre-agent-teams.zip
+popd
+```
+
+Before uploading, verify the IDs embedded in the package:
+
+```bash
+unzip -p teams-app/sre-agent-teams.zip manifest.json | \
+  jq '{version, id, botId: .bots[0].botId}'
+```
+
+Both `id` and `botId` must equal the Terraform `bot_app_id` output. If `jq` is
+not installed, inspect the generated `teams-app/manifest.json` manually.
+
+Before customer publication, review the `developer` block, application names,
+descriptions, icons, privacy URL, and terms-of-use URL in
+`teams-app/manifest.template.json`. Replace the sample Microsoft URLs with the
+customer's approved public URLs when required by the customer's Teams app
+governance process, then regenerate the package.
+
+### 7. Install in Teams
+
+1. Open **Teams → Apps → Manage your apps**.
+2. Select **Upload an app → Upload a custom app**.
+3. Choose `teams-app/sre-agent-teams.zip`.
+4. Add **SRE-Agent-Bot** to a personal chat, group chat, or team/channel.
+5. If custom app upload is disabled, give the ZIP to a Teams administrator for
+   validation and publication in the organization app catalog.
+
+When replacing an existing package, Teams generally expects a higher manifest
+`version`. Increase the version in `teams-app/manifest.template.json`, rebuild
+the ZIP, and upload it again.
+
+---
+
+## Post-deployment validation
+
+Complete these checks before handing the solution to users.
+
+| Check | Expected result |
+| --- | --- |
+| `terraform -chdir=iac plan -detailed-exitcode` | Exit code `0` and `No changes`. |
+| Function health endpoint | JSON response with `"status":"ready"`. |
+| Function list | `Health`, `Messages`, and `ProcessInvestigation`. |
+| Teams package | Exactly three root files; no `__BOT_APP_ID__` placeholder. |
+| First investigation | Progress and final findings appear in the originating Teams conversation. |
+| Follow-up question | Reuses the same SRE Agent thread and prior context. |
+| `/start` | Clears the mapped thread so the next question starts fresh. |
+
+Suggested smoke test:
+
+```text
+@SRE-Agent-Bot investigate the health of resources you can access and summarize any active reliability risks
+```
+
+Then ask a related follow-up in the same conversation to verify context:
+
+```text
+@SRE-Agent-Bot focus on the highest-impact issue and explain the evidence
+```
+
+Finally reset the conversation:
+
+```text
+@SRE-Agent-Bot /start
+```
+
+If the bot responds but reports permission warnings, the bridge is working; add
+the required read-only Azure or workload authorization to the SRE Agent identity
+and retry.
 
 ---
 
@@ -337,10 +626,15 @@ to a channel or chat, then `@mention` it.
 | `approved_group_object_id` | `""` | Entra group granted *SRE Agent Standard User*. |
 | `action_mode` | `ReadOnly` | `ReadOnly` \| `Review` \| `Automatic`. |
 | `access_level` | `Low` | `Low` \| `High`. |
+| `default_model_provider` | `MicrosoftFoundry` | `MicrosoftFoundry` or `Anthropic`. |
+| `default_model_name` | `Automatic` | Model name, or `Automatic` to let the service select it. |
+| `monthly_agent_unit_limit` | `10000` | Monthly SRE Agent unit cap. |
+| `upgrade_channel` | `Stable` | `Stable` or `Preview`. |
 | `deploy_teams_bridge` | `true` | Toggle the Bot + Function + Storage bridge. |
 | `bot_display_name` | `SRE-Agent-Bot` | User-visible Azure Bot and Teams display name. |
 | `bot_sku` | `F0` | `F0` (free) \| `S1`. |
 | `log_analytics_retention_days` | `30` | Workspace retention. |
+| `tags` | Project defaults | Tags applied to Terraform-created resources; defaults include `SecurityControl=Ignore`. |
 
 ### Function app settings (set by Terraform)
 
@@ -369,6 +663,46 @@ to a channel or chat, then `@mention` it.
 Follow-up `@mention`s in the same Teams conversation continue the same SRE Agent
 thread, preserving context.
 
+The command word `investigate` is optional; any non-empty text after the bot
+mention is sent as the investigation prompt.
+
+---
+
+## Operations
+
+### Redeploy application code
+
+Terraform does not publish the .NET binaries. After application changes:
+
+```bash
+pushd app
+func azure functionapp publish \
+  "$(terraform -chdir=../iac output -raw function_app_name)" \
+  --dotnet-isolated
+popd
+```
+
+### Apply infrastructure changes
+
+```bash
+terraform -chdir=iac fmt -check -recursive
+terraform -chdir=iac validate
+terraform -chdir=iac plan -out=tfplan
+terraform -chdir=iac apply tfplan
+```
+
+### Check runtime health
+
+```bash
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+curl --fail-with-body \
+  "https://${FUNCTION_APP}.azurewebsites.net/api/health"
+```
+
+Use the Application Insights component from `terraform -chdir=iac output -raw
+application_insights_id` for transaction search, exceptions, dependencies, and
+live metrics.
+
 ---
 
 ## Security
@@ -385,8 +719,11 @@ thread, preserving context.
   storage account. For an existing SRE Agent, its identity and diagnostic RBAC
   remain externally managed; this configuration still grants the bridge access
   to the agent.
-- **Access gating** — grant an Entra security group via `approved_group_object_id`
-  to restrict who may invoke the agent.
+- **User role assignment** — `approved_group_object_id` grants an Entra group
+  direct `SRE Agent Standard User` RBAC on the agent. It does **not** filter
+  messages received by the Teams bot. Control Teams bot availability through
+  Teams app permission/setup policies and membership of the chats or teams where
+  the app is installed.
 - **Endpoint validation** — `SreAgentClient` refuses any endpoint that is not
   HTTPS under `*.azuresre.ai`.
 - **Storage hardening** — TLS 1.2 minimum, no public blob access, private
@@ -413,6 +750,10 @@ The dominant variable cost is **SRE Agent unit consumption**, capped by
 | Symptom | Likely cause / fix |
 | --- | --- |
 | Bot never replies in Teams | Confirm the Function code is deployed (`/api/health` returns `ready`) and the manifest `botId` matches `bot_app_id`. |
+| Health is ready but no Functions appear | Republish with Functions Core Tools and `--dotnet-isolated`; then restart the Function App if trigger synchronization is delayed. |
+| Teams rejects the package | Confirm the ZIP contains only the manifest and two PNG icons at its root, both IDs match `bot_app_id`, and no placeholder remains. For an update, increment the manifest version. |
+| Terraform cannot assign roles | The deploying principal lacks `Microsoft.Authorization/roleAssignments/write` at the required scope. Use Owner or an approved custom role. |
+| Existing SRE Agent lookup fails | Verify `existing_sre_agent_id`, subscription context, and read access to the existing resource. |
 | `SRE_AGENT_ENDPOINT must be an HTTPS URL under *.azuresre.ai` | App setting missing/incorrect — re-check Terraform outputs. |
 | `401/403` from the data plane | The bridge UAMI is missing *SRE Agent Standard User* on the agent, or the token scope is wrong (the bridge uses `59f0a04a-b322-4310-adc9-39ac41e9631e/.default`). Allow a few minutes for role propagation. |
 | "investigation failed before completing" | Check the Function App's Application Insights traces; the raw agent error is logged. |
@@ -430,8 +771,9 @@ both the agent and the Function app.
 ## Teardown
 
 ```bash
-cd iac
-terraform destroy
+terraform -chdir=iac plan -destroy -out=destroy.tfplan
+terraform -chdir=iac show destroy.tfplan
+terraform -chdir=iac apply destroy.tfplan
 ```
 
 Resources supplied through BYO variables are data sources and are not deleted
@@ -455,7 +797,11 @@ if published).
 - The SRE Agent is provisioned against a **preview** API
   (`Microsoft.App/agents@2025-05-01-preview`) with schema validation disabled —
   re-verify the body after API upgrades.
-- One investigation runs at a time per conversation (queue `batchSize = 1`).
+- Queue `batchSize = 1` limits concurrency per Function host, not globally per
+  Teams conversation. Avoid sending overlapping prompts in the same
+  conversation; scaled-out workers can process them concurrently.
+- Teams bot invocation is not filtered by `approved_group_object_id`; use Teams
+  app policies and conversation membership to control availability.
 - Progress appears as separate proactive Teams messages; Teams does not receive
   the SRE portal's token stream or interactive approval cards.
 - Portal-only OBO permission prompts cannot be completed inside Teams. The
