@@ -624,6 +624,7 @@ and retry.
 | `existing_log_analytics_workspace_id` | `""` | Full workspace resource ID required when creating Application Insights without a new workspace. |
 | `managed_resource_group_ids` | `[]` | RG IDs the agent may read/investigate. |
 | `approved_group_object_id` | `""` | Entra group granted *SRE Agent Standard User*. |
+| `sre_agent_reader_user_object_ids` | `[]` | Entra users granted *SRE Agent Reader* for Azure portal access. |
 | `action_mode` | `ReadOnly` | `ReadOnly` \| `Review` \| `Automatic`. |
 | `access_level` | `Low` | `Low` \| `High`. |
 | `default_model_provider` | `MicrosoftFoundry` | `MicrosoftFoundry` or `Anthropic`. |
@@ -724,6 +725,10 @@ live metrics.
   messages received by the Teams bot. Control Teams bot availability through
   Teams app permission/setup policies and membership of the chats or teams where
   the app is installed.
+- **Portal reader assignments** — `sre_agent_reader_user_object_ids` grants
+  individual Entra users direct `SRE Agent Reader` RBAC on the agent. General
+  roles such as subscription `Owner` do not satisfy the SRE Agent portal's
+  service-specific access check.
 - **Endpoint validation** — `SreAgentClient` refuses any endpoint that is not
   HTTPS under `*.azuresre.ai`.
 - **Storage hardening** — TLS 1.2 minimum, no public blob access, private

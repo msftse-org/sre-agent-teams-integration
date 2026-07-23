@@ -27,7 +27,12 @@ variable "agent_id" {
 
 variable "approved_group_object_id" {
   type        = string
-  description = "Entra security group object ID granted the 'SRE Agent User' role. Empty to skip."
+  description = "Entra security group object ID granted the 'SRE Agent Standard User' role. Empty to skip."
+}
+
+variable "sre_agent_reader_user_object_ids" {
+  type        = list(string)
+  description = "Entra user object IDs granted the 'SRE Agent Reader' role for Azure portal access."
 }
 
 # Read-only roles the agent needs to investigate resources (mirrors the roles the
@@ -76,4 +81,13 @@ resource "azurerm_role_assignment" "agent_users" {
   role_definition_name = "SRE Agent Standard User"
   principal_id         = var.approved_group_object_id
   principal_type       = "Group"
+}
+
+resource "azurerm_role_assignment" "agent_portal_readers" {
+  for_each = toset(var.sre_agent_reader_user_object_ids)
+
+  scope                = var.agent_id
+  role_definition_name = "SRE Agent Reader"
+  principal_id         = each.value
+  principal_type       = "User"
 }

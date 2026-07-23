@@ -52,12 +52,13 @@ module "monitoring" {
 module "rbac" {
   source = "./modules/rbac"
 
-  agent_principal_id         = try(module.identity[0].principal_id, null)
-  manage_identity_rbac       = var.create_sre_agent
-  subscription_id            = data.azurerm_client_config.current.subscription_id
-  managed_resource_group_ids = var.managed_resource_group_ids
-  agent_id                   = module.sre_agent.id
-  approved_group_object_id   = var.approved_group_object_id
+  agent_principal_id               = try(module.identity[0].principal_id, null)
+  manage_identity_rbac             = var.create_sre_agent
+  subscription_id                  = data.azurerm_client_config.current.subscription_id
+  managed_resource_group_ids       = var.managed_resource_group_ids
+  agent_id                         = module.sre_agent.id
+  approved_group_object_id         = var.approved_group_object_id
+  sre_agent_reader_user_object_ids = var.sre_agent_reader_user_object_ids
 }
 
 module "sre_agent" {

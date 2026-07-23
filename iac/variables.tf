@@ -123,8 +123,19 @@ variable "managed_resource_group_ids" {
 
 variable "approved_group_object_id" {
   type        = string
-  description = "Entra ID security group object ID whose members may use (chat/@mention) the SRE Agent. Assigned the 'SRE Agent User' role on the agent. Leave empty to skip."
+  description = "Entra ID security group object ID whose members may use (chat/@mention) the SRE Agent. Assigned the 'SRE Agent Standard User' role on the agent. Leave empty to skip."
   default     = ""
+}
+
+variable "sre_agent_reader_user_object_ids" {
+  type        = list(string)
+  description = "Entra user object IDs granted the 'SRE Agent Reader' role on the agent so they can open it in the Azure portal."
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.sre_agent_reader_user_object_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
+    error_message = "Each sre_agent_reader_user_object_ids entry must be an Entra object ID in GUID format."
+  }
 }
 
 variable "action_mode" {

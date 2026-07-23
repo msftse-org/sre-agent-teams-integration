@@ -17,6 +17,11 @@ managed_resource_group_ids = [
 # Entra security group whose members may @mention / chat the agent. Empty to skip.
 approved_group_object_id = ""
 
+# Entra users who may open the SRE Agent in the Azure portal.
+sre_agent_reader_user_object_ids = [
+  # "00000000-0000-0000-0000-000000000000",
+]
+
 # Read-only diagnostics per design. Set to "Review" later if you want approval-gated actions.
 action_mode  = "ReadOnly"
 access_level = "Low"
