@@ -6,6 +6,12 @@ recommended next steps in the same conversation. The solution includes
 Terraform infrastructure, a .NET 8 Azure Functions bridge, and a Microsoft
 Teams app package.
 
+Cross-tenant PoC work is being assessed separately. See the
+[architecture assessment and validation register](docs/cross-tenant-assessment.md)
+for the proposed Tenant A / Tenant B design, current Microsoft guidance, security
+gaps, implementation gates, and actual test status. Cross-tenant messaging has
+not yet been validated in a live environment.
+
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
 > takes no action against your resources.
