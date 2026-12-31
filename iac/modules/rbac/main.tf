@@ -41,6 +41,12 @@ variable "sre_agent_reader_user_object_ids" {
   description = "Entra user object IDs granted the 'SRE Agent Reader' role for Azure portal access."
 }
 
+variable "sre_agent_standard_user_object_ids" {
+  type        = set(string)
+  description = "Entra user object IDs allowed to start SRE Agent investigations."
+  default     = []
+}
+
 # Read-only roles the agent needs to investigate resources (mirrors the roles the
 # portal wizard assigns for a Reader-level agent). Applied to every managed RG.
 locals {
@@ -94,6 +100,15 @@ resource "azurerm_role_assignment" "agent_portal_readers" {
 
   scope                = var.agent_id
   role_definition_name = "SRE Agent Reader"
+  principal_id         = each.value
+  principal_type       = "User"
+}
+
+resource "azurerm_role_assignment" "agent_standard_users" {
+  for_each = var.enabled ? toset(var.sre_agent_standard_user_object_ids) : toset([])
+
+  scope                = var.agent_id
+  role_definition_name = "SRE Agent Standard User"
   principal_id         = each.value
   principal_type       = "User"
 }

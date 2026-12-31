@@ -21,10 +21,6 @@ public sealed class BridgeOptions
             throw new InvalidOperationException("Invalid bridge deployment mode or backend.");
         CrossTenant = mode == "cross_tenant";
         Echo = backend == "echo";
-        // Cross-tenant SRE is deliberately gated on completion of the live messaging milestone.
-        if (CrossTenant && !Echo)
-            throw new InvalidOperationException("Cross-tenant mode currently supports only the echo backend.");
-
         AllowedTenants = ReadIds(configuration["TEAMS_ALLOWED_TENANT_IDS"] ??
             (CrossTenant ? "" : BotTenantId));
         if (AllowedTenants.Count == 0)

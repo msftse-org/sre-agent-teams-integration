@@ -43,6 +43,9 @@ resource "azurerm_storage_account" "func" {
   allow_nested_items_to_be_public = false
   shared_access_key_enabled       = !local.cross_tenant
   https_traffic_only_enabled      = true
+  # Governance requires Disabled until the enforced perimeter association is
+  # present; the storage_network module then sets SecuredByPerimeter explicitly.
+  public_network_access_enabled   = !var.storage_perimeter_enabled
   tags                            = var.tags
 }
 
@@ -52,9 +55,37 @@ resource "azurerm_storage_container" "deploy" {
   container_access_type = "private"
 }
 
+module "storage_network" {
+  source              = "../storage_network"
+  count               = var.storage_perimeter_enabled ? 1 : 0
+  name_prefix         = var.name_prefix
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  tags                = var.tags
+  subscription_id     = var.subscription_id
+  storage_account_id  = azurerm_storage_account.func.id
+}
+
 resource "azurerm_storage_table" "threadmap" {
+  count              = local.cross_tenant ? 0 : 1
   name               = local.thread_map_table
   storage_account_id = azurerm_storage_account.func.id
+}
+
+# AzureRM's table resource still uses data-plane ACL operations requiring shared
+# keys. Use ARM for the keyless PoC instead of enabling keys or broadening the
+# deployer's storage data permissions.
+resource "azapi_resource" "threadmap" {
+  count     = local.cross_tenant ? 1 : 0
+  type      = "Microsoft.Storage/storageAccounts/tableServices/tables@2025-06-01"
+  name      = local.thread_map_table
+  parent_id = "${azurerm_storage_account.func.id}/tableServices/default"
+  body      = { properties = {} }
+}
+
+moved {
+  from = azurerm_storage_table.threadmap
+  to   = azurerm_storage_table.threadmap[0]
 }
 
 # ---------------------------------------------------------------------------
@@ -76,6 +107,7 @@ resource "azurerm_function_app_flex_consumption" "func" {
   location            = var.location
   service_plan_id     = azurerm_service_plan.func.id
   https_only          = true
+  webdeploy_publish_basic_authentication_enabled = false
 
   storage_container_type            = "blobContainer"
   storage_container_endpoint        = "${azurerm_storage_account.func.primary_blob_endpoint}${azurerm_storage_container.deploy.name}"
@@ -97,9 +129,10 @@ resource "azurerm_function_app_flex_consumption" "func" {
     application_insights_connection_string = var.application_insights_connection_string
   }
 
-  app_settings = merge({
-    # Durable Functions + WebJobs state.
-    AzureWebJobsStorage = local.cross_tenant ? "" : azurerm_storage_account.func.primary_connection_string
+  app_settings = merge(local.cross_tenant ? {} : {
+    # Durable Functions + WebJobs state for same-tenant connection-string mode.
+    AzureWebJobsStorage = azurerm_storage_account.func.primary_connection_string
+  }, {
 
     # Bot Framework authentication via user-assigned managed identity.
     MicrosoftAppType     = local.cross_tenant ? "SingleTenant" : "UserAssignedMSI"
@@ -107,7 +140,7 @@ resource "azurerm_function_app_flex_consumption" "func" {
     MicrosoftAppTenantId = var.tenant_id
 
     # Teams <-> SRE thread mapping table.
-    THREAD_MAP_TABLE                      = azurerm_storage_table.threadmap.name
+    THREAD_MAP_TABLE                      = local.thread_map_table
     BRIDGE_DEPLOYMENT_MODE                = var.deployment_mode
     BRIDGE_BACKEND                        = var.backend_mode
     TEAMS_ALLOWED_TENANT_IDS              = join(",", sort(tolist(var.allowed_tenant_ids)))
@@ -128,7 +161,7 @@ resource "azurerm_function_app_flex_consumption" "func" {
   } : {})
 
   # Deployment storage must be accessible before the host is provisioned.
-  depends_on = [azurerm_role_assignment.func_blob, azurerm_role_assignment.func_queue]
+  depends_on = [azurerm_role_assignment.func_blob, azurerm_role_assignment.func_queue, module.storage_network]
 
   tags = var.tags
 

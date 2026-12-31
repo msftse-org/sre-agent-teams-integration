@@ -4,6 +4,7 @@ mock_provider "azurerm" {
     defaults = {
       tenant_id       = "11111111-1111-4111-8111-111111111111"
       subscription_id = "22222222-2222-4222-8222-222222222222"
+      object_id       = "44444444-4444-4444-8444-444444444444"
     }
   }
 }
@@ -57,5 +58,30 @@ run "cross_tenant_echo_omits_sre" {
   assert {
     condition     = length(module.bot_identity) == 1 && module.bot_bridge[0].bot_registration_type == "SingleTenant"
     error_message = "Cross-tenant mode must use the app-backed SingleTenant Bot registration."
+  }
+}
+
+run "perimeter_network_contract" {
+  command = plan
+  module {
+    source = "./modules/storage_network"
+  }
+  variables {
+    name_prefix         = "sretest"
+    resource_group_name = "rg-sre-test"
+    location            = "eastus2"
+    storage_account_id  = "/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/rg-sre-test/providers/Microsoft.Storage/storageAccounts/stsretest"
+  }
+  assert {
+    condition     = azurerm_network_security_perimeter_association.storage.access_mode == "Enforced"
+    error_message = "The proposed storage perimeter must enforce its access rules."
+  }
+  assert {
+    condition     = azurerm_network_security_perimeter_access_rule.functions.direction == "Inbound" && length(azurerm_network_security_perimeter_access_rule.functions.subscription_ids) == 1 && contains(azurerm_network_security_perimeter_access_rule.functions.subscription_ids, "/subscriptions/22222222-2222-4222-8222-222222222222")
+    error_message = "Only the platform subscription may be included in the inbound identity rule."
+  }
+  assert {
+    condition     = azapi_update_resource.secured_storage.body.properties.publicNetworkAccess == "SecuredByPerimeter"
+    error_message = "The storage ARM mode must be perimeter-secured, not unrestricted public access."
   }
 }

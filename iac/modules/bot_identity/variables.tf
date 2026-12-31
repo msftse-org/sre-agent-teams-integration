@@ -6,6 +6,10 @@ variable "display_name" {
   type        = string
   description = "Display name of the bot application registration."
 }
+variable "owner_object_ids" {
+  type        = set(string)
+  description = "Tenant B principals that own and administer the PoC application and home service principal."
+}
 variable "tenant_id" {
   type        = string
   description = "Entra tenant hosting both the application and its managed identity."

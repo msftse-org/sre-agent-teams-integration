@@ -14,6 +14,7 @@ public sealed class SreAgentBot(
     TeamsAuthorization authorization,
     BridgeOptions options,
     IServiceProvider services,
+    IReplyReceiptStore receipts,
     ILogger<SreAgentBot> logger) : ActivityHandler
 {
     protected override async Task OnMessageActivityAsync(
@@ -28,6 +29,16 @@ public sealed class SreAgentBot(
         if (prompt.Length > 4000)
         {
             await turnContext.SendActivityAsync("Please limit your message to 4,000 characters.", cancellationToken: cancellationToken);
+            return;
+        }
+        if (prompt.Equals("/stop", StringComparison.OrdinalIgnoreCase) ||
+            prompt.Equals("stop", StringComparison.OrdinalIgnoreCase) ||
+            prompt.Equals("stop investigation", StringComparison.OrdinalIgnoreCase))
+        {
+            await receipts.RequestCancelAsync(activity.Conversation?.Id ?? "", cancellationToken);
+            await turnContext.SendActivityAsync(
+                "Investigation stop requested. No new SRE investigation was started. An already-running investigation may finish its current step.",
+                cancellationToken: cancellationToken);
             return;
         }
         var startsNewThread = !options.Echo &&

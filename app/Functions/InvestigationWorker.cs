@@ -25,7 +25,9 @@ public sealed class InvestigationWorker(
         if (!authorization.Authorize(job))
         {
             logger.LogWarning("Rejected queued job with invalid or revoked authorization");
-            throw new UnauthorizedAccessException("Queued Teams job is not authorized.");
+            // A stale or revoked job must not be retried indefinitely. It is
+            // already rejected before backend access or proactive delivery.
+            return;
         }
         using var scope = logger.BeginScope(new Dictionary<string, object> { ["CorrelationId"] = job.CorrelationId });
         if (job.Operation == "echo")
@@ -42,13 +44,24 @@ public sealed class InvestigationWorker(
         // Lazy resolution keeps messaging-only mode independent of any SRE configuration.
         var sreAgent = services.GetRequiredService<SreAgentClient>();
         var threadMap = services.GetRequiredService<ThreadMapStore>();
+        var receiptStore = services.GetRequiredService<IReplyReceiptStore>();
+        if (await receiptStore.IsCancelledAsync(job.ConversationReference.Conversation?.Id ?? "", cancellationToken))
+        {
+            logger.LogInformation("Cancelled queued SRE investigation");
+            return;
+        }
         string reply;
         try
         {
             var threadId = job.StartNewThread ? null :
                 await threadMap.GetThreadIdAsync(job.ConversationReference, cancellationToken);
             var result = await sreAgent.RespondAsync(job.Prompt, job.UserId, job.DisplayName, threadId,
-                progress => SendProgressAsync(job, progress, cancellationToken), cancellationToken);
+                async progress =>
+                {
+                    if (await receiptStore.IsCancelledAsync(job.ConversationReference.Conversation?.Id ?? "", cancellationToken))
+                        throw new OperationCanceledException("Investigation cancelled by Teams user.", cancellationToken);
+                    await SendProgressAsync(job, progress, cancellationToken);
+                }, cancellationToken);
             await threadMap.SetThreadIdAsync(job.ConversationReference, result.ThreadId, cancellationToken);
             reply = FormatResult(result);
         }
@@ -56,6 +69,11 @@ public sealed class InvestigationWorker(
         {
             logger.LogError("SRE investigation failed ({ErrorType})", exception.GetType().Name);
             reply = "The SRE investigation failed before completing. Check the bridge's Application Insights logs and try again.";
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation("SRE investigation cancelled by user");
+            return;
         }
         await messenger.SendAsync(job, reply, cancellationToken);
     }

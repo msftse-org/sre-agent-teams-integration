@@ -27,6 +27,7 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 │   ├── modules/
 │   │   ├── bot_bridge/        # Functions, storage, Bot and channel
 │   │   ├── bot_identity/      # Cross-tenant app, federation and dedicated Bot UAMI
+│   │   ├── storage_network/   # Optional enforced PoC storage perimeter
 │   │   ├── identity/          # SRE Agent workload identity
 │   │   ├── monitoring/        # Log Analytics and Application Insights
 │   │   ├── rbac/              # SRE workload/user roles
@@ -127,3 +128,10 @@ assignments remain managed at the existing agent resource scope.
 - Keep user-facing setup in `README.md`, dated work history in `CHANGELOG.md`, and architectural rationale here.
 - Validate application changes with `dotnet build` and a behavior-scoped check when message parsing or polling changes.
 - Publish an explicitly selected target framework to a local output directory, then use `func azure functionapp publish <function-app> --dotnet-isolated --no-build` from that directory, only after deployment approval.
+## Current PoC deployment recovery
+
+Original approved apply is partial in the isolated local state. Preserve that
+state. Entra app ownership is now verified after the user activated their admin role.
+Review of the proposed enforced storage perimeter remains pending; no code is published. Never bypass storage governance.
+Cross-tenant tables use ARM AzAPI; same-tenant tables retain AzureRM with a moved
+address. See the milestone 2 runbook for verified status and remaining gates.

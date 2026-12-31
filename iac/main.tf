@@ -73,6 +73,7 @@ module "rbac" {
   agent_id                         = module.sre_agent.id
   approved_group_object_id         = var.approved_group_object_id
   sre_agent_reader_user_object_ids = var.sre_agent_reader_user_object_ids
+  sre_agent_standard_user_object_ids = var.sre_agent_standard_user_object_ids
 }
 
 module "sre_agent" {
@@ -112,6 +113,8 @@ module "bot_bridge" {
   tenant_id                 = data.azurerm_client_config.current.tenant_id
   deployment_mode           = var.deployment_mode
   backend_mode              = var.backend_mode
+  subscription_id           = var.subscription_id
+  storage_perimeter_enabled = var.storage_perimeter_enabled
   functions_runtime_version = var.functions_runtime_version
   bot_application_id        = try(module.bot_identity[0].application_client_id, null)
   bot_mi_client_id          = try(module.bot_identity[0].identity_client_id, null)
@@ -134,6 +137,7 @@ module "bot_identity" {
   count               = var.deployment_mode == "cross_tenant" && var.deploy_teams_bridge ? 1 : 0
   name_prefix         = var.name_prefix
   display_name        = var.bot_display_name
+  owner_object_ids    = [data.azurerm_client_config.current.object_id]
   tenant_id           = var.deployment_tenant_id
   resource_group_name = local.resource_group_name
   location            = var.location

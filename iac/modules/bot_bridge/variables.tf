@@ -84,6 +84,15 @@ variable "deployment_mode" {
   description = "Bot identity mode: same_tenant or cross_tenant."
   default     = "same_tenant"
 }
+variable "subscription_id" {
+  type        = string
+  description = "Azure platform subscription used by the optional identity-based network perimeter."
+}
+variable "storage_perimeter_enabled" {
+  type        = bool
+  description = "Use an enforced Network Security Perimeter for the PoC account when required by platform policy."
+  default     = false
+}
 variable "backend_mode" {
   type        = string
   description = "Backend operation: sre or echo."

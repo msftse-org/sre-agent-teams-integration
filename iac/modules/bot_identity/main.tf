@@ -9,10 +9,12 @@ resource "azuread_application" "bot" {
   display_name            = var.display_name
   sign_in_audience        = "AzureADMultipleOrgs"
   prevent_duplicate_names = true
+  owners                  = var.owner_object_ids
 }
 
 resource "azuread_service_principal" "bot" {
   client_id = azuread_application.bot.client_id
+  owners    = var.owner_object_ids
 }
 
 resource "azuread_application_federated_identity_credential" "bot" {

@@ -4,6 +4,27 @@ Durable record of failed actions, errors, fixes, and prevention guidance for age
 
 ## Entries
 
+### 2026-12-31 - Cross-tenant SRE activation and cancellation hardening
+
+- **Status:** Resolved; live-tested.
+- **Context:** Azure SRE Agent backend in the existing Tenant B cross-tenant bridge.
+- **Failures:** The SRE API required `Review` rather than `ReadOnly` and a monthly unit limit of at least 500. The Function host rejected an empty legacy `AzureWebJobsStorage` setting and an unsupported `accountName` key. Stale echo jobs retried after the backend switch.
+- **Resolution:** Created the SRE Agent in `Review`/`Low` posture, applied scoped managed-identity RBAC, removed the legacy storage setting and unsupported key, and changed invalid queued jobs to be dropped. Added durable cancellation markers checked before execution and between progress polls. Republished and live-tested Teams progress and findings.
+- **Remaining limitation:** The agent reports that `Microsoft.Web/sites/publishxml/action` is unavailable under the read-only diagnostic roles. No broad write role was granted.
+- **Prevention:** Keep backend changes and queued-job schema aligned; reject stale jobs without retry storms; use durable cancellation rather than in-memory state.
+
+### 2026-12-31 - Approved messaging deployment partially fails on ownership and storage
+
+- **Status:** Open; scoped fixes prepared, recovery not applied.
+- **Failed action:** Exact approved isolated messaging plan apply; later app-owner-only repair.
+- **Error:** Entra service principal/FIC creation returned 403; principal is not the application owner. Self-owner update also returned 403. AzureRM table data-plane check returned 403.
+- **Evidence:** New app owner list is empty. Governance modify policy sets storage public networking Disabled and explicitly permits SecuredByPerimeter. Shared keys are disabled; AzureRM table implementation includes a shared-key ACL operation.
+- **Resolution:** Keep twelve created managed resources in isolated state. After the user activated their Entra administrator role, the scoped owner-add retry succeeded; a fresh Graph query confirmed ownership. Configure explicit app/SP owners, cross-tenant ARM table creation and proposed enforced storage perimeter. Recovery plan has 11 creates, 2 updates, no deletes; awaits networking review. No policy exemption, broad directory role or shared-key fallback used.
+- **Verification:** Three mocked Terraform tests pass; actual-ID Teams ZIP passes schema/archive checks. A newly added test module initially required init; initialization resolved that test-only error. No live messaging or application publication yet.
+- **Prevention:** Verify application ownership and effective governance networking before provisioning dependent resources. Preserve partial state; review replacement plans independently of initial approval.
+- **Related:** `docs/cross-tenant-milestone-2.md`; ignored `iac/.poc/recovery-review.md`.
+
+
 ### 2026-12-31 - Entra continuous-access challenge blocks final plan refresh
 
 - **Status:** Resolved

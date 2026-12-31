@@ -1,9 +1,66 @@
 # Milestone 2: authenticated echo and queued proactive replies
 
-Status: implementation and local validation complete; **not deployed**. No push,
-Azure resource creation, Entra application creation, or tenant policy change has
-been performed. The [assessment](cross-tenant-assessment.md) is the historical
-milestone 1 decision record. This runbook describes the implemented behavior.
+Status: **deployed and live-tested in Tenant B**. The original messaging plan
+and the Azure SRE Agent integration are applied; no Tenant A Azure resources
+were changed.
+
+## Azure SRE Agent integration
+
+The bridge supports `cross_tenant + sre` while preserving echo mode as the
+fallback. The SRE Agent uses `Review` action mode and `Low` access level. Its
+managed identity has read-only roles on the PoC resource group; the Function
+identity has only the SRE Agent Standard User role. The approved test user has
+SRE Agent Reader and Standard User roles scoped to this agent.
+
+Each Teams request creates one durable job and reuses the mapped SRE thread.
+`/start` resets the thread. `stop`, `/stop`, and `stop investigation` create a
+durable cancellation marker checked before work and between progress polls.
+Invalid or revoked jobs are dropped instead of retried indefinitely.
+
+Live Teams testing confirmed queueing, SRE progress, and proactive findings.
+The agent reported a limited `Microsoft.Web/sites/publishxml/action` diagnostic
+permission; the deployment keeps the read-only posture instead of granting a
+broad write-capable role.
+
+## Deployment recovery awaiting review
+
+The initial apply encountered two independent blockers:
+
+- The new Entra application has no owner. Service principal and federated
+  credential creation returned 403. A narrowly scoped attempt to add the
+  deploying user as owner also returned 403. After the user activated their Entra administrator role, the scoped owner-add
+  retry succeeded and a fresh Graph owner query verified ownership. Remaining
+  SP/FIC provisioning has not yet been retried.
+- Tenant governance modifies new storage accounts to disable public networking.
+  The account remains disabled. The policy explicitly permits
+  `SecuredByPerimeter`; no exemption or bypass tag has been requested.
+
+The proposed recovery adds an **Enforced Network Security Perimeter** around
+only the PoC storage account. Its inbound rule admits managed identities from
+only the Tenant B subscription; storage data RBAC still restricts access to the
+Function storage identity. It sets the final storage network mode to
+`SecuredByPerimeter` after enforcement is established. The AzureRM boolean
+reconciliation appears as an update in the plan; governance retains Disabled
+until the explicit secured-mode update. The Function waits for this dependency.
+See [Storage perimeter support](https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security-perimeter).
+
+Cross-tenant table creation now uses the ARM table resource through AzAPI,
+avoiding the AzureRM table implementation's data-plane/shared-key ACL operation.
+The existing same-tenant table resource is retained with a moved address.
+Application and service principal owners are now explicit in configuration.
+
+The saved proposed recovery contains **11 creates, 2 updates, no deletes**,
+including five perimeter configuration resources. It has **not been applied**.
+The original approval covered the initial plan; revised networking needs review.
+Microsoft's [pricing clarification](https://learn.microsoft.com/en-in/answers/questions/5644683/how-much-does-it-cost-azure-network-security-perim)
+states no separate perimeter charge. The $5–10/month allowance remains the
+planning estimate, subject to actual storage, telemetry and execution usage.
+
+All three mocked Terraform tests pass, including enforced perimeter, subscription
+scope and secured-mode assertions. The .NET 10 publish artifact is built. The
+actual-ID personal-scope Teams ZIP passes the official 1.22 schema and archive
+checks; it is not ready for live use until backend provisioning and publishing
+finish. Live authenticated and proactive delivery remain unverified.
 
 ## What is implemented
 
@@ -23,7 +80,7 @@ has been introduced.
   storage or SRE role. Both identities share the Function host trust boundary.
 - Managed-identity host, deployment, queue and table connections; shared storage
   key authentication is disabled. Public HTTPS ingress is required for Bot
-  delivery; storage is publicly reachable with authenticated access for this PoC.
+  delivery; the proposed recovery restricts storage through an enforced perimeter.
 - No SRE Agent, agent workload identity, SRE RBAC, existing-agent lookup or SRE
   configuration. An echo request does not construct the SRE client or thread map.
 
@@ -141,8 +198,8 @@ The refreshed plan was successfully generated and reviewed on **2026-12-31**:
 **18 creates, 0 updates, 0 deletes**. It includes the private allowlist for one
 Tenant A test user. Targeted Graph-scoped sign-in resolved the authentication
 blocker; see [the error journal](../ERRORS.md) for the verified resolution.
-The saved plan's digest matches `plan-ready.json`. No apply or application
-publication has occurred; plan and cost approval are still required.
+That original plan was approved and partially applied. Its readiness marker has
+been removed; use the separately saved recovery review for the remaining work.
 The script only replaces final artifacts after a successful reviewed refresh.
 Without a matching readiness marker, treat an older snapshot as stale.
 
@@ -174,7 +231,7 @@ isolated state. Do not apply a different/new plan under an old approval.
 
 After explicit approval, the exact saved plan can be applied with its separate
 initialization directory. Application publishing is also a deployment operation
-and remains pending. The intended artifact command is:
+and remains pending until recovery completes. The artifact was built with:
 
 ```bash
 dotnet publish app/SreAgentTeamsBridge.csproj --framework net10.0 \
@@ -268,7 +325,7 @@ job or reply is produced.
 | Local Functions Core Tools | Host starts; health returns 200; absent and malformed bearer return 401 |
 | Terraform formatting/init/validate | Passed |
 | Mocked Terraform mode tests | 2 passed; default same-tenant SRE retained, cross-tenant echo omits SRE |
-| Actual Tenant B Terraform plan | Refreshed 2026-12-31: 18 creates, no changes/deletes or SRE; one test user in private plan inputs; awaiting apply/cost approval |
+| Actual Tenant B Terraform plan | Original approved apply partial; proposed recovery 11 creates, 2 updates, no deletes or SRE; networking review pending |
 | Python package/plan safety tests | 7 passed; includes failed/successful refresh artifact handling |
 | Both package modes with synthetic bot IDs | Exact three-file ZIP; official Teams 1.22 schema passed |
 | Final NuGet vulnerability query | No reported vulnerable packages from configured source after fixed-version overrides |

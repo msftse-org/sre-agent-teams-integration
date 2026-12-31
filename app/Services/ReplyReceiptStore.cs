@@ -10,6 +10,8 @@ public interface IReplyReceiptStore
 {
     Task<DeliveryLease> AcquireAsync(string correlationId, CancellationToken cancellationToken);
     Task CompleteAsync(DeliveryLease lease, CancellationToken cancellationToken);
+    Task RequestCancelAsync(string conversationId, CancellationToken cancellationToken);
+    Task<bool> IsCancelledAsync(string conversationId, CancellationToken cancellationToken);
 }
 
 // Durable echo-delivery deduplication. Connector send and Table update are not a
@@ -55,4 +57,28 @@ public sealed class ReplyReceiptStore(IConfiguration configuration) : IReplyRece
     public async Task CompleteAsync(DeliveryLease lease, CancellationToken cancellationToken) =>
         await _table.UpdateEntityAsync(new TableEntity("echo-v1", lease.CorrelationId) { ["Complete"] = true },
             lease.ETag, TableUpdateMode.Merge, cancellationToken);
+
+    public async Task RequestCancelAsync(string conversationId, CancellationToken cancellationToken)
+    {
+        await _table.CreateIfNotExistsAsync(cancellationToken);
+        await _table.UpsertEntityAsync(new TableEntity("cancel-v1", conversationId)
+        {
+            ["Cancelled"] = true,
+            ["Expires"] = DateTimeOffset.UtcNow.AddHours(1)
+        }, TableUpdateMode.Replace, cancellationToken);
+    }
+
+    public async Task<bool> IsCancelledAsync(string conversationId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var entity = (await _table.GetEntityAsync<TableEntity>("cancel-v1", conversationId,
+                cancellationToken: cancellationToken)).Value;
+            return entity.GetBoolean("Cancelled") == true && entity.GetDateTimeOffset("Expires") > DateTimeOffset.UtcNow;
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            return false;
+        }
+    }
 }

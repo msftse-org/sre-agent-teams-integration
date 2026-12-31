@@ -138,6 +138,16 @@ variable "sre_agent_reader_user_object_ids" {
   }
 }
 
+variable "sre_agent_standard_user_object_ids" {
+  type        = set(string)
+  description = "Entra user object IDs allowed to start SRE Agent investigations."
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.sre_agent_standard_user_object_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
+    error_message = "Each sre_agent_standard_user_object_ids entry must be an Entra object ID in GUID format."
+  }
+}
+
 variable "action_mode" {
   type        = string
   description = "SRE Agent action mode. Use ReadOnly for pure read-only diagnostics; Review to allow approval-gated actions."
@@ -258,8 +268,8 @@ variable "deployment_mode" {
     error_message = "deployment_mode must be same_tenant or cross_tenant."
   }
   validation {
-    condition     = var.deployment_mode != "cross_tenant" || (var.deployment_tenant_id != null && var.create_resource_group && var.backend_mode == "echo")
-    error_message = "Cross-tenant Milestone 2 requires an explicit deployment tenant, a new resource group and the echo backend."
+    condition     = var.deployment_mode != "cross_tenant" || (var.deployment_tenant_id != null && var.create_resource_group)
+    error_message = "Cross-tenant mode requires an explicit deployment tenant and a new resource group."
   }
   validation {
     condition     = var.deployment_mode != "cross_tenant" || var.bot_identity_tenant_id == null || var.bot_identity_tenant_id == var.deployment_tenant_id
@@ -324,5 +334,15 @@ variable "functions_runtime_version" {
   validation {
     condition     = var.deployment_mode != "cross_tenant" || var.functions_runtime_version == "10.0"
     error_message = "The new cross-tenant PoC requires the supported .NET 10 runtime."
+  }
+}
+
+variable "storage_perimeter_enabled" {
+  type        = bool
+  description = "Proposed policy-compliant networking: enforced storage perimeter with Tenant B managed-identity ingress only."
+  default     = false
+  validation {
+    condition     = !var.storage_perimeter_enabled || var.deployment_mode == "cross_tenant"
+    error_message = "Storage perimeter mode is implemented for the keyless cross-tenant deployment only."
   }
 }

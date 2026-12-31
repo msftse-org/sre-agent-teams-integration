@@ -27,3 +27,7 @@ tags = {
 log_analytics_daily_quota_gb = 1
 
 functions_runtime_version = "10.0"
+
+# Optional recovery when platform governance requires perimeter-secured storage.
+# Review the additional networking resources before applying this mode.
+# storage_perimeter_enabled = true
