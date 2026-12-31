@@ -1,5 +1,7 @@
 # Cross-tenant PoC: architecture assessment
 
+Historical milestone 1 snapshot; see the [implemented milestone 2 runbook](cross-tenant-milestone-2.md) for current code and validation.
+
 Assessment date: 2026-12-30. Status: milestone 1 complete; proposed design only.
 No cross-tenant runtime changes or Azure deployments have been made.
 

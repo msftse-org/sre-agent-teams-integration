@@ -3,21 +3,25 @@
 Trigger an **Azure SRE Agent** investigation from Microsoft Teams by mentioning
 a bot, then receive investigation progress, findings, root-cause analysis, and
 recommended next steps in the same conversation. The solution includes
-Terraform infrastructure, a .NET 8 Azure Functions bridge, and a Microsoft
+Terraform infrastructure, an isolated Azure Functions bridge, and a Microsoft
 Teams app package.
 
-Cross-tenant PoC work is being assessed separately. See the
-[architecture assessment and validation register](docs/cross-tenant-assessment.md)
-for the proposed Tenant A / Tenant B design, current Microsoft guidance, security
-gaps, implementation gates, and actual test status. Cross-tenant messaging has
-not yet been validated in a live environment.
+Milestone 2 implements authenticated echo and queued proactive replies for Teams
+in Tenant A and Azure in Tenant B. See the [cross-tenant runbook and cost review](docs/cross-tenant-milestone-2.md).
+The last isolated Azure plan contained 18 creates; final refresh currently requires
+Tenant B reauthentication. Deployment and live Teams testing remain pending. The [architecture assessment](docs/cross-tenant-assessment.md)
+records the initial decisions.
+
+The guide below describes the default **same-tenant SRE mode**. For the
+messaging-only PoC use the separate runbook, variables and state. Review the
+[upgrade precautions](docs/cross-tenant-milestone-2.md#same-tenant-upgrade-and-known-limits)
+before updating an existing deployment.
 
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
 > takes no action against your resources.
 
-> **Scope of this branch:** this `main` branch supports investigations started
-> manually from Teams. It does not include automatic Azure Monitor alert
+> **Default SRE mode:** supports investigations started manually from Teams. It does not include automatic Azure Monitor alert
 > ingestion or the `/subscribe-alerts` commands.
 
 ---
@@ -60,12 +64,12 @@ proactively posts the result back into the Teams conversation.
 
 Key design decisions:
 
-- **No Entra app registration or client secret.** The bot uses a
+- **Default same-tenant identity:** no app registration or client secret. The bot uses a
   **User-Assigned Managed Identity** (`UserAssignedMSI` bot type). The same
   identity is used to call the SRE Agent data plane. This works in tenants where
   non-admins cannot create service principals or app credentials.
-- **Asynchronous by design.** The HTTP handler acknowledges immediately and
-  enqueues the work; a queue-triggered worker runs the long investigation and
+- **Asynchronous by design.** The authenticated HTTP handler durably enqueues
+  the work before acknowledging success; a queue-triggered worker runs the long investigation and
   posts back via a proactive message.
 - **Multi-turn.** A Table Storage map links each Teams conversation to its SRE
   Agent thread, so follow-up questions continue the same investigation.
@@ -129,13 +133,10 @@ can contain sensitive values and are intentionally ignored by Git.
 ### 4. Publish the Function code
 
 ```bash
-DOTNET_ROLL_FORWARD=Major dotnet build app/SreAgentTeamsBridge.csproj
-
-pushd app
-func azure functionapp publish \
-  "$(terraform -chdir=../iac output -raw function_app_name)" \
-  --dotnet-isolated
-popd
+DOTNET_ROLL_FORWARD=Major dotnet publish app/SreAgentTeamsBridge.csproj \
+  --framework net8.0 --output app/publish/net8.0
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+(cd app/publish/net8.0 && func azure functionapp publish "$FUNCTION_APP" --dotnet-isolated --no-build)
 ```
 
 ### 5. Build the Teams app package
@@ -178,7 +179,7 @@ Add **SRE-Agent-Bot** to a Teams chat or channel and send:
 @SRE-Agent-Bot investigate why the selected Azure workload is unhealthy
 ```
 
-The bot should acknowledge the activity through Bot Framework, post progress
+The bot should acknowledge the activity through the Agents SDK, post progress
 as separate Teams messages, and eventually post the final findings.
 
 ---
@@ -256,7 +257,7 @@ Notes on the worker's control loop (see
 ## Resource inventory
 
 All resources are deployed into a single resource group (default
-`rg-sre-agent-teams`) and tagged `SecurityControl=Ignore`, `managed_by=terraform`.
+`rg-sre-agent-teams`) and tagged `managed_by=terraform`. No security bypass tag is added by default.
 
 | Resource | Terraform module | Purpose |
 | --- | --- | --- |
@@ -268,7 +269,7 @@ All resources are deployed into a single resource group (default
 | Role assignments | `modules/rbac` | Subscription `Reader` + read-only roles on managed RGs; optional Entra group → *SRE Agent Standard User*. |
 | User-assigned managed identity (bridge) | `modules/bot_bridge` | Bot identity **and** SRE data-plane caller (no app registration needed). |
 | Storage account (+ queue, table, blob) | `modules/bot_bridge` | Function runtime, investigation queue, Teams↔SRE thread map. |
-| Flex Consumption plan + Function App | `modules/bot_bridge` | Hosts the Bot Framework handler + queue worker. |
+| Flex Consumption plan + Function App | `modules/bot_bridge` | Hosts the Agents SDK handler + queue worker. |
 | Azure Bot Service + Teams channel | `modules/bot_bridge` | Teams channel registration; messaging endpoint → `/api/messages`. |
 
 ---
@@ -277,37 +278,41 @@ All resources are deployed into a single resource group (default
 
 ```text
 .
-├── AGENT.md                   # Internal architecture, decisions, and conventions
-├── README.md                  # Public setup and usage documentation
-├── app/                       # .NET 8 isolated Azure Functions bridge
-│   ├── Bot/                   # Bot Framework adapter and activity handler
-│   ├── Functions/             # HTTP, queue worker, and health functions
-│   ├── Models/                # Queue, result, and progress records
-│   ├── Services/              # SRE client, queue, and thread map
-│   ├── Program.cs             # Host and dependency injection setup
+├── AGENT.md                   # Architecture and engineering conventions
+├── README.md                  # Setup and usage
+├── ERRORS.md                  # Validation failures, fixes and active blockers
+├── app/                       # Isolated Functions: net8.0 and net10.0 artifacts
+│   ├── Bot/                   # Agents SDK adapter and activity handler
+│   ├── Functions/             # HTTP endpoint, queue worker and health
+│   ├── Models/                # Versioned jobs, correlation, SRE results/progress
+│   ├── Security/              # JWT configuration and tenant/user authorization
+│   ├── Services/              # Queue, receipts, proactive messaging, SRE and state
+│   ├── BridgeServices.cs      # Shared startup and SDK connection configuration
+│   ├── Program.cs
 │   ├── SreAgentTeamsBridge.csproj
-│   ├── host.json              # Function timeout and queue settings
-│   └── local.settings.json.sample
-├── diagrams/                  # Editable architecture diagram and rendered preview
-│   ├── sre-agent-azure-resources.drawio
-│   └── sre-agent-azure-resources.png
-├── iac/                       # Terraform root module
+│   ├── host.json
+│   ├── local.settings.json.sample
+│   └── cross-tenant.local.settings.json.sample
+├── diagrams/                  # Existing draw.io source and rendered architecture
+├── docs/                      # Assessment and milestone 2 runbook/cost review
+├── iac/
 │   ├── modules/
-│   │   ├── bot_bridge/        # Identity, storage, Function App, Bot, Teams channel
-│   │   ├── identity/          # SRE Agent user-assigned identity
+│   │   ├── bot_bridge/        # Functions, storage, Bot and channel
+│   │   ├── bot_identity/      # Cross-tenant app, federation and dedicated Bot UAMI
+│   │   ├── identity/          # SRE Agent workload identity
 │   │   ├── monitoring/        # Log Analytics and Application Insights
-│   │   ├── rbac/              # Agent, bridge, and user role assignments
-│   │   └── sre_agent/         # Microsoft.App/agents preview resource
+│   │   ├── rbac/              # SRE workload/user roles
+│   │   └── sre_agent/         # Managed or BYO Azure SRE Agent
+│   ├── tests/                 # Mocked mode regression tests
 │   ├── main.tf
+│   ├── variables.tf
 │   ├── outputs.tf
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
-│   └── variables.tf
-└── teams-app/                 # Teams app package sources
-    ├── assets/                # SVG icon sources
-    ├── color.png
-    ├── manifest.template.json
-    └── outline.png
+│   └── cross-tenant.tfvars.example
+├── scripts/                   # Review-only plan and Teams ZIP generation
+├── tests/                     # Messaging security and optional Azurite tests
+└── teams-app/                 # Original manifest template, icons and SVG sources
 ```
 
 Generated and local-only files such as Terraform state, `terraform.tfvars`,
@@ -322,11 +327,13 @@ build output, `teams-app/manifest.json`, and the Teams ZIP are git-ignored.
 | Tool | Minimum / expected version | Purpose |
 | --- | --- | --- |
 | [Terraform](https://developer.hashicorp.com/terraform/install) | `>= 1.9.0` | Provision Azure resources and RBAC. |
-| [.NET SDK](https://dotnet.microsoft.com/download/dotnet/8.0) | .NET 8 SDK or a newer SDK capable of building `net8.0` | Build the isolated-worker Function app. |
+| [.NET SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | .NET 10 SDK; build explicitly for `net8.0` or `net10.0` | Build the isolated-worker Function app. |
 | [Azure Functions Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local) | v4 | Publish the Function app. |
 | [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) | Current supported release | Authenticate and select the target subscription. |
 | `zip`, `unzip`, and `sed` | Standard command-line tools | Generate and validate the Teams package. |
 
+The .NET 8 artifact is retained for existing deployments. New deployments should
+use the supported .NET 10 runtime and matching `net10.0` artifact.
 If a newer .NET SDK refuses to run the .NET 8 build, prefix the command with
 `DOTNET_ROLL_FORWARD=Major`, as shown in the quick start.
 
@@ -339,7 +346,7 @@ If a newer .NET SDK refuses to run the .NET 8 build, prefix the command with
 | Permission to create resources | Required for the resource group, identities, monitoring, storage, Function App, and Bot Service. |
 | Permission to assign Azure roles | Required for subscription Reader, workload read roles, bridge access, and storage data roles. `Owner` is the simplest deployment role; otherwise use an equivalent custom permission set. |
 | Teams custom-app upload | Required to sideload the ZIP, or a Teams administrator must publish it. |
-| Teams and Azure in the same Entra tenant | The bot is configured as a single-tenant managed-identity bot. |
+| Teams and Azure in the same Entra tenant | Required for the default mode; cross-tenant echo uses the separate runbook. |
 
 ### Decide what Terraform should own
 
@@ -368,7 +375,7 @@ cd sre-agent-teams-integration
 git status --short --branch
 ```
 
-This guide describes `main`, which provides manually triggered Teams
+This guide describes the default same-tenant mode, which provides manually triggered Teams
 investigations. Confirm the branch before provisioning.
 
 ### 2. Authenticate to Azure
@@ -485,14 +492,10 @@ terraform -chdir=iac output -raw messaging_endpoint
 ### 5. Build and publish the Function app
 
 ```bash
-DOTNET_ROLL_FORWARD=Major dotnet restore app/SreAgentTeamsBridge.csproj
-DOTNET_ROLL_FORWARD=Major dotnet build app/SreAgentTeamsBridge.csproj --no-restore
-
-pushd app
-func azure functionapp publish \
-  "$(terraform -chdir=../iac output -raw function_app_name)" \
-  --dotnet-isolated
-popd
+DOTNET_ROLL_FORWARD=Major dotnet publish app/SreAgentTeamsBridge.csproj \
+  --framework net8.0 --output app/publish/net8.0
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+(cd app/publish/net8.0 && func azure functionapp publish "$FUNCTION_APP" --dotnet-isolated --no-build)
 ```
 
 The Terraform module already sets every app setting the code reads
@@ -616,6 +619,14 @@ and retry.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `subscription_id` | — (required) | Target subscription GUID. |
+| `deployment_tenant_id` | `null` | Explicit deployment tenant; required for cross-tenant mode. |
+| `bot_identity_tenant_id` | `null` | Bot app tenant, defaulting to deployment tenant. |
+| `deployment_mode` | `same_tenant` | Existing MI Bot, or `cross_tenant` application-backed Bot. |
+| `backend_mode` | `sre` | `echo` omits all SRE resources/lookups and runs messaging only. |
+| `functions_runtime_version` | `8.0` | Compatibility default; new PoC requires `10.0` and a matching artifact. |
+| `allowed_teams_tenant_ids` | `[]` | Default resolves to home tenant; cross-tenant mode requires an explicit list. |
+| `allowed_teams_users` | `{}` | Tenant GUID → allowed user GUIDs; empty denies all cross-tenant users. |
+| `log_analytics_daily_quota_gb` | `-1` | Workspace ingestion cap; PoC example uses 1 GB/day. |
 | `location` | `eastus2` | `swedencentral` \| `eastus2` \| `australiaeast`. |
 | `resource_group_name` | `rg-sre-agent-teams` | RG to create or reuse. |
 | `create_resource_group` | `true` | Set `false` to use an existing RG. |
@@ -641,20 +652,25 @@ and retry.
 | `bot_display_name` | `SRE-Agent-Bot` | User-visible Azure Bot and Teams display name. |
 | `bot_sku` | `F0` | `F0` (free) \| `S1`. |
 | `log_analytics_retention_days` | `30` | Workspace retention. |
-| `tags` | Project defaults | Tags applied to Terraform-created resources; defaults include `SecurityControl=Ignore`. |
+| `tags` | Project defaults | Tags applied to Terraform-created resources; no security bypass tag is added by default. |
 
 ### Function app settings (set by Terraform)
 
 | Setting | Meaning |
 | --- | --- |
-| `MicrosoftAppType` | `UserAssignedMSI`. |
+| `MicrosoftAppType` | Registration metadata: `UserAssignedMSI` by default, `SingleTenant` for the new PoC. |
 | `MicrosoftAppId` | Bridge UAMI **client** id (also the bot app id). |
 | `MicrosoftAppTenantId` | Tenant GUID. |
 | `SRE_AGENT_ENDPOINT` | Agent data-plane URL (`*.azuresre.ai`). Validated at startup. |
 | `SRE_AGENT_RESOURCE_ID` | Agent ARM resource ID (agent name parsed from it). |
 | `SRE_AGENT_MI_CLIENT_ID` | UAMI client id used to fetch the data-plane token. |
 | `THREAD_MAP_TABLE` | Table name (default `threadmap`). |
-| `AzureWebJobsStorage` | Storage connection string (queue + table + host state). |
+| `AzureWebJobsStorage` | Default same-tenant storage connection string. PoC uses identity-based `AzureWebJobsStorage__*` settings. |
+| `BRIDGE_DEPLOYMENT_MODE` / `BRIDGE_BACKEND` | Select identity mode and `sre`/`echo` behavior. |
+| `TEAMS_ALLOWED_TENANT_IDS` | Comma-separated tenant GUIDs. |
+| `TEAMS_ALLOWED_USERS` | Comma-separated `tenantId:userObjectId` pairs. |
+| `BOT_FEDERATED_MI_CLIENT_ID` | Bot assertion UAMI client ID, required in cross-tenant mode. |
+| `BRIDGE_STORAGE_MI_CLIENT_ID` | PoC storage UAMI client ID. |
 
 ---
 
@@ -682,11 +698,10 @@ mention is sent as the investigation prompt.
 Terraform does not publish the .NET binaries. After application changes:
 
 ```bash
-pushd app
-func azure functionapp publish \
-  "$(terraform -chdir=../iac output -raw function_app_name)" \
-  --dotnet-isolated
-popd
+DOTNET_ROLL_FORWARD=Major dotnet publish app/SreAgentTeamsBridge.csproj \
+  --framework net8.0 --output app/publish/net8.0
+FUNCTION_APP="$(terraform -chdir=iac output -raw function_app_name)"
+(cd app/publish/net8.0 && func azure functionapp publish "$FUNCTION_APP" --dotnet-isolated --no-build)
 ```
 
 ### Apply infrastructure changes
@@ -716,7 +731,7 @@ live metrics.
 
 - **Read-only by default** — `action_mode = ReadOnly`, `access_level = Low`. The
   agent surfaces findings and recommendations but takes no action.
-- **No secrets / no app registration** — the bot and the data-plane caller both
+- **Same-tenant managed identity** — the bot and the data-plane caller both
   use a User-Assigned Managed Identity. There is no client secret to rotate.
 - **Least-privilege RBAC** — a newly created agent identity gets subscription
   `Reader`. It also gets `Reader`, `Monitoring Reader`, `Log Analytics Reader`,
@@ -728,9 +743,9 @@ live metrics.
   to the agent.
 - **User role assignment** — `approved_group_object_id` grants an Entra group
   direct `SRE Agent Standard User` RBAC on the agent. It does **not** filter
-  messages received by the Teams bot. Control Teams bot availability through
-  Teams app permission/setup policies and membership of the chats or teams where
-  the app is installed.
+  messages received by the Teams bot. The runtime enforces its tenant/user allowlists;
+  use Teams app policies and chat/team membership to control installation and shared
+  conversation visibility. Cross-tenant echo requires explicit users and personal scope.
 - **Portal reader assignments** — `sre_agent_reader_user_object_ids` grants
   individual Entra users direct `SRE Agent Reader` RBAC on the agent. General
   roles such as subscription `Owner` do not satisfy the SRE Agent portal's
@@ -741,8 +756,8 @@ live metrics.
   deployment container.
 
 > The `/api/messages` endpoint is `AuthorizationLevel.Anonymous` by design; it is
-> protected by **Bot Framework channel authentication** (JWT from the Bot
-> Service), not a function key.
+> protected by explicit **JWT bearer channel authentication** before the Agents
+> SDK pipeline, followed by tenant/user authorization; it does not use a function key.
 
 ---
 
@@ -751,8 +766,9 @@ live metrics.
 Baseline footprint is intentionally small: Flex Consumption Functions (pay per
 execution), a Standard LRS storage account, Bot Service `F0` (free), and a
 Log Analytics/App Insights workspace (pay per GB ingested, 30-day retention).
-The dominant variable cost is **SRE Agent unit consumption**, capped by
-`monthly_agent_unit_limit` (default `10000`).
+SRE mode adds fixed always-on and variable active Agent charges. The
+`monthly_agent_unit_limit` setting (default `10000`) is not a total Azure spend cap.
+The messaging-only PoC has no Agent charge; see its [cost review](docs/cross-tenant-milestone-2.md#cost-review).
 
 ---
 
