@@ -6,38 +6,42 @@ Internal project tracker for the Terraform-managed Azure SRE Agent bridge that s
 
 ```text
 .
-├── AGENT.md                   # Internal architecture, decisions, and conventions
-├── CHANGELOG.md               # Internal append-only change history
-├── README.md                  # Public setup and usage documentation
-├── app/                       # .NET 8 isolated Azure Functions bridge
-│   ├── Bot/                   # Bot Framework adapter and activity handler
-│   ├── Functions/             # HTTP, queue worker, and health functions
-│   ├── Models/                # Queue, result, and progress records
-│   ├── Services/              # SRE client, queue, and thread map
-│   ├── Program.cs             # Host and dependency injection setup
+├── AGENT.md                   # Architecture and engineering conventions
+├── README.md                  # Setup and usage
+├── ERRORS.md                  # Validation failures, fixes and active blockers
+├── app/                       # Isolated Functions: net8.0 and net10.0 artifacts
+│   ├── Bot/                   # Agents SDK adapter and activity handler
+│   ├── Functions/             # HTTP endpoint, queue worker and health
+│   ├── Models/                # Versioned jobs, correlation, SRE results/progress
+│   ├── Security/              # JWT configuration and tenant/user authorization
+│   ├── Services/              # Queue, receipts, proactive messaging, SRE and state
+│   ├── BridgeServices.cs      # Shared startup and SDK connection configuration
+│   ├── Program.cs
 │   ├── SreAgentTeamsBridge.csproj
-│   ├── host.json              # Function timeout and queue settings
-│   └── local.settings.json.sample
-├── diagrams/                  # Editable architecture diagram and rendered preview
-│   ├── sre-agent-azure-resources.drawio
-│   └── sre-agent-azure-resources.png
-├── iac/                       # Terraform root module
+│   ├── host.json
+│   ├── local.settings.json.sample
+│   └── cross-tenant.local.settings.json.sample
+├── diagrams/                  # Existing draw.io source and rendered architecture
+├── docs/                      # Assessment and milestone 2 runbook/cost review
+├── iac/
 │   ├── modules/
-│   │   ├── bot_bridge/        # Identity, storage, Function App, Bot, Teams channel
-│   │   ├── identity/          # SRE Agent user-assigned identity
+│   │   ├── bot_bridge/        # Functions, storage, Bot and channel
+│   │   ├── bot_identity/      # Cross-tenant app, federation and dedicated Bot UAMI
+│   │   ├── storage_network/   # Optional enforced PoC storage perimeter
+│   │   ├── identity/          # SRE Agent workload identity
 │   │   ├── monitoring/        # Log Analytics and Application Insights
-│   │   ├── rbac/              # Agent, bridge, and user role assignments
-│   │   └── sre_agent/         # Microsoft.App/agents preview resource
+│   │   ├── rbac/              # SRE workload/user roles
+│   │   └── sre_agent/         # Managed or BYO Azure SRE Agent
+│   ├── tests/                 # Mocked mode regression tests
 │   ├── main.tf
+│   ├── variables.tf
 │   ├── outputs.tf
 │   ├── providers.tf
 │   ├── terraform.tfvars.example
-│   └── variables.tf
-└── teams-app/                 # Teams app package sources
-    ├── assets/                # SVG icon sources
-    ├── color.png
-    ├── manifest.template.json
-    └── outline.png
+│   └── cross-tenant.tfvars.example
+├── scripts/                   # Review-only plan and Teams ZIP generation
+├── tests/                     # Messaging security and optional Azurite tests
+└── teams-app/                 # Original manifest template, icons and SVG sources
 ```
 
 Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, build output, `teams-app/manifest.json`, and the Teams ZIP are intentionally excluded from the structure.
@@ -46,7 +50,7 @@ Generated and local-only files such as `terraform.tfstate`, `terraform.tfvars`, 
 
 | Component | Responsibility |
 | --- | --- |
-| Azure Bot Service | Receives Teams activities and authenticates them with Bot Framework. |
+| Azure Bot Service | Receives Teams activities and delivers them to explicit JWT validation and the Agents SDK pipeline. |
 | `Messages` Function | Removes the bot mention and enqueues an investigation without holding the Teams HTTP request open. |
 | Storage queue | Decouples Teams acknowledgement from investigations that may run for minutes. |
 | `ProcessInvestigation` Function | Starts or continues an SRE thread, polls it, sends proactive progress, and posts the final answer. |
@@ -63,8 +67,8 @@ the existing component and retains its existing Log Analytics workspace link.
 ## Key decisions
 
 - Use a custom Bot Service and Function bridge because native Teams onboarding requires interactive OAuth that may be blocked by Conditional Access.
-- Use a user-assigned managed identity for both Bot Service and SRE data-plane calls; do not create a client secret or separate app registration.
-- Keep long-running work on a queue-triggered Function and use proactive Bot Framework messages for progress and final replies.
+- Preserve the original shared UAMI in same-tenant SRE mode. Cross-tenant echo uses a separate app-backed federated Bot UAMI and storage UAMI; no app secret is created.
+- Keep long-running work on a queue-triggered Function and use proactive Agents SDK messages for progress and final replies.
 - Reuse SRE threads per Teams conversation; `/start` deletes the mapping and starts fresh context.
 - Treat progress delivery as best-effort. Parsing or posting a progress event must never abort the underlying investigation.
 - Determine SRE completion from the messages envelope `state == Idle`, then require four stable polls. Individual progress, reasoning, and tool messages may all have `isComplete == true` and are not authoritative completion signals.
@@ -94,15 +98,28 @@ assignments remain managed at the existing agent resource scope.
 ## Configuration
 
 - Terraform version: `>= 1.9.0`.
-- Function runtime: .NET 8 isolated on Flex Consumption.
+- Function runtime: net8.0 compatibility and net10.0 artifacts on Flex Consumption; new cross-tenant PoC uses 10.0.
 - Investigation timeout: 10 minutes in the SRE client; Function host timeout: 15 minutes.
 - Queue concurrency: one message at a time per Function host (`batchSize = 1`).
 - Default SRE posture: `action_mode = ReadOnly`, `access_level = Low`.
-- Every Terraform-created resource inherits `SecurityControl=Ignore` from the default tags.
+- No security bypass tag is added by default. Cross-tenant mode rejects `SecurityControl=Ignore`.
 - BYO SRE Agent: set `create_sre_agent = false` and provide a full `existing_sre_agent_id`.
 - BYO Application Insights: set `create_application_insights = false` and provide `existing_application_insights_name` plus `existing_application_insights_resource_group_name`; its existing workspace linkage is retained.
 - Existing Log Analytics with new Application Insights: leave `create_application_insights = true`, set `create_log_analytics_workspace = false`, and provide `existing_log_analytics_workspace_id`.
 - Changing a managed resource's `create_*` switch to BYO removes the formerly managed resource from this configuration. Always review a saved Terraform plan before applying that transition.
+
+## Milestone 2 decisions
+
+- `BridgeServices` explicitly configures MSAL user MI or application federation from existing identity settings. Authentication secrets and token PII logging are not enabled.
+- Functions explicitly authenticates through the registered JWT bearer handler, then checks Teams identity before an awaited SDK `ChannelServiceAdapterBase` turn. The default HTTP adapter's in-memory background queue is not used.
+- `BRIDGE_BACKEND=echo` has no SRE dependency construction; Terraform disables SRE resources, identity, RBAC and BYO lookups. Cross-tenant SRE is gated until the live messaging milestone succeeds.
+- Cross-tenant mode fails closed for empty user allowlists and is limited to personal scope. Same-tenant mode defaults to home-tenant users and retains the SRE backend.
+- Queue jobs are versioned and carry explicit authorization/destination context. The worker and proactive sender reauthorize. Existing queues must be drained before upgrading the job schema.
+- Thread mapping v2 includes tenant, bot, user and conversation; old shared mappings are not read. Existing users start new SRE threads on upgrade.
+- Echo delivery uses conditional Table leases and completed receipts; delivery remains at-least-once across Connector/Table failures. SRE idempotency and reset generations remain later work.
+- PoC storage uses MI, HTTPS and no shared-key authentication. Its storage UAMI holds Blob Data Owner, Queue Data Contributor and Table Data Contributor only at the new storage account. Bot UAMI has no Azure data roles.
+- Explicit providers, a dedicated local backend under `iac/.poc/`, and a create-only plan review protect existing deployments. `func_sre_user` has a moved block to retain its old state association when made conditional.
+- Local tests use synthetic token keys/fake Connector clients and optional disposable Azurite. Live cross-tenant success is not inferred. See `docs/cross-tenant-milestone-2.md` for current validation and pending gates.
 
 ## Conventions
 
@@ -110,4 +127,11 @@ assignments remain managed at the existing agent resource scope.
 - Preserve managed-identity authentication and avoid secrets in source or documentation.
 - Keep user-facing setup in `README.md`, dated work history in `CHANGELOG.md`, and architectural rationale here.
 - Validate application changes with `dotnet build` and a behavior-scoped check when message parsing or polling changes.
-- Deploy the bridge with `func azure functionapp publish <function-app> --dotnet-isolated`.
+- Publish an explicitly selected target framework to a local output directory, then use `func azure functionapp publish <function-app> --dotnet-isolated --no-build` from that directory, only after deployment approval.
+## Current PoC deployment recovery
+
+Original approved apply is partial in the isolated local state. Preserve that
+state. Entra app ownership is now verified after the user activated their admin role.
+Review of the proposed enforced storage perimeter remains pending; no code is published. Never bypass storage governance.
+Cross-tenant tables use ARM AzAPI; same-tenant tables retain AzureRM with a moved
+address. See the milestone 2 runbook for verified status and remaining gates.

@@ -457,7 +457,7 @@ public sealed class SreAgentClient
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException(
-                $"SRE Agent request {method} {path} failed with {(int)response.StatusCode}: {responseBody}");
+                $"SRE Agent request {method} {path} failed with HTTP {(int)response.StatusCode}");
         }
 
         return JsonDocument.Parse(string.IsNullOrWhiteSpace(responseBody) ? "{}" : responseBody);

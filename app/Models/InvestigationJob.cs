@@ -1,4 +1,4 @@
-using Microsoft.Bot.Schema;
+using Microsoft.Agents.Core.Models;
 
 namespace SreAgentTeamsBridge.Models;
 
@@ -7,7 +7,13 @@ public sealed record InvestigationJob(
     string UserId,
     string DisplayName,
     ConversationReference ConversationReference,
-    bool StartNewThread = false);
+    bool StartNewThread = false,
+    string TenantId = "",
+    string BotAppId = "",
+    string ActivityId = "",
+    string CorrelationId = "",
+    string Operation = "sre",
+    int SchemaVersion = 1);
 
 public sealed record InvestigationResult(
     string ThreadId,

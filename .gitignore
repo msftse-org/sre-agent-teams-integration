@@ -8,7 +8,7 @@
 
 # Real variable values (subscription IDs, group object IDs, etc.).
 # Commit terraform.tfvars.example instead.
-terraform.tfvars
+*.tfvars
 *.auto.tfvars
 
 # Plan output can contain sensitive values.
@@ -18,6 +18,7 @@ sre-reader.tfplan
 
 # Provider plugins, module cache, lock CLI logs.
 **/.terraform/*
+iac/.poc/
 crash.log
 crash.*.log
 
@@ -56,5 +57,6 @@ teams-app/manifest.json
 /CHANGELOG.md
 
 .DS_Store
+__pycache__/
 .playwright-mcp/
 *.log

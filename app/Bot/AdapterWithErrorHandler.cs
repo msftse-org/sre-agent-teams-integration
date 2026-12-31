@@ -1,21 +1,20 @@
-using Microsoft.Bot.Builder.Integration.AspNet.Core;
-using Microsoft.Bot.Connector.Authentication;
+using Microsoft.Agents.Builder;
 using Microsoft.Extensions.Logging;
 
 namespace SreAgentTeamsBridge.Bot;
 
-public sealed class AdapterWithErrorHandler : CloudAdapter
+// Custom Functions transport over the supported Agents SDK adapter. Authentication
+// runs in MessagesFunction. This adapter has no in-memory background activity queue.
+public sealed class AdapterWithErrorHandler : ChannelServiceAdapterBase
 {
-    public AdapterWithErrorHandler(
-        BotFrameworkAuthentication authentication,
-        ILogger<IBotFrameworkHttpAdapter> logger)
-        : base(authentication, logger)
+    public AdapterWithErrorHandler(IChannelServiceClientFactory factory, ILogger<AdapterWithErrorHandler> logger)
+        : base(factory, logger)
     {
-        OnTurnError = async (turnContext, exception) =>
+        OnTurnError = (_, exception) =>
         {
-            logger.LogError(exception, "Unhandled bot turn error");
-            await turnContext.SendActivityAsync(
-                "I couldn't start the SRE investigation. Please try again or check Application Insights.");
+            logger.LogError("Agent turn failed ({ErrorType})", exception.GetType().Name);
+            // Propagate failure for HTTP/durable queue retry without logging response bodies.
+            return Task.FromException(new InvalidOperationException("Agent turn failed."));
         };
     }
 }

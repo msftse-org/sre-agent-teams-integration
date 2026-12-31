@@ -65,7 +65,7 @@ variable "existing_sre_agent_id" {
   }
 
   validation {
-    condition     = var.create_sre_agent || var.existing_sre_agent_id != ""
+    condition     = var.backend_mode == "echo" || var.create_sre_agent || var.existing_sre_agent_id != ""
     error_message = "When create_sre_agent = false you must set existing_sre_agent_id."
   }
 }
@@ -135,6 +135,16 @@ variable "sre_agent_reader_user_object_ids" {
   validation {
     condition     = alltrue([for id in var.sre_agent_reader_user_object_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
     error_message = "Each sre_agent_reader_user_object_ids entry must be an Entra object ID in GUID format."
+  }
+}
+
+variable "sre_agent_standard_user_object_ids" {
+  type        = set(string)
+  description = "Entra user object IDs allowed to start SRE Agent investigations."
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.sre_agent_standard_user_object_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
+    error_message = "Each sre_agent_standard_user_object_ids entry must be an Entra object ID in GUID format."
   }
 }
 
@@ -227,8 +237,112 @@ variable "tags" {
   type        = map(string)
   description = "Tags applied to all resources."
   default = {
-    workload        = "sre-agent-teams"
-    managed_by      = "terraform"
-    SecurityControl = "Ignore"
+    workload   = "sre-agent-teams"
+    managed_by = "terraform"
+
+  }
+}
+
+variable "deployment_tenant_id" {
+  type        = string
+  description = "Azure deployment tenant. Required explicitly for cross-tenant deployments; null retains CLI context in same-tenant mode."
+  default     = null
+  validation {
+    condition     = var.deployment_tenant_id == null ? true : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.deployment_tenant_id))
+    error_message = "deployment_tenant_id must be a tenant GUID."
+  }
+}
+
+variable "bot_identity_tenant_id" {
+  type        = string
+  description = "Tenant containing the bot application and federation identity. Defaults to the deployment tenant."
+  default     = null
+}
+
+variable "deployment_mode" {
+  type        = string
+  description = "same_tenant preserves the managed-identity Bot; cross_tenant creates an application-backed federated Bot."
+  default     = "same_tenant"
+  validation {
+    condition     = contains(["same_tenant", "cross_tenant"], var.deployment_mode)
+    error_message = "deployment_mode must be same_tenant or cross_tenant."
+  }
+  validation {
+    condition     = var.deployment_mode != "cross_tenant" || (var.deployment_tenant_id != null && var.create_resource_group)
+    error_message = "Cross-tenant mode requires an explicit deployment tenant and a new resource group."
+  }
+  validation {
+    condition     = var.deployment_mode != "cross_tenant" || var.bot_identity_tenant_id == null || var.bot_identity_tenant_id == var.deployment_tenant_id
+    error_message = "The federated Bot application and identity must reside in the deployment tenant."
+  }
+  validation {
+    condition     = var.deployment_mode != "cross_tenant" || lookup(var.tags, "SecurityControl", "") != "Ignore"
+    error_message = "The cross-tenant PoC must not inherit SecurityControl=Ignore. Supply reviewed tags."
+  }
+}
+
+variable "backend_mode" {
+  type        = string
+  description = "sre retains investigations; echo deploys messaging only with no SRE Agent, identity or agent RBAC."
+  default     = "sre"
+  validation {
+    condition     = contains(["sre", "echo"], var.backend_mode)
+    error_message = "backend_mode must be sre or echo."
+  }
+}
+
+variable "allowed_teams_tenant_ids" {
+  type        = set(string)
+  description = "Allowed Teams activity tenants. Required in cross-tenant mode; same-tenant mode defaults to the bot identity tenant."
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.allowed_teams_tenant_ids : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))]) && (var.deployment_mode != "cross_tenant" || length(var.allowed_teams_tenant_ids) > 0)
+    error_message = "Use explicit allowed tenant GUIDs for cross-tenant messaging."
+  }
+}
+
+variable "allowed_teams_users" {
+  type        = map(set(string))
+  description = "Map of allowed Teams tenant GUID to allowed user object GUIDs. Empty denies all users in cross-tenant mode."
+  default     = {}
+  validation {
+    condition = alltrue([for tenant, users in var.allowed_teams_users :
+      contains(var.allowed_teams_tenant_ids, tenant) && alltrue([for id in users : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
+    ])
+    error_message = "User entries must be GUIDs under an explicitly allowed tenant."
+  }
+}
+
+variable "log_analytics_daily_quota_gb" {
+  type        = number
+  description = "Workspace daily ingestion cap in GB; -1 preserves uncapped same-tenant behavior. A cap can overshoot and is not a spend limit."
+  default     = -1
+  validation {
+    condition     = var.log_analytics_daily_quota_gb == -1 || var.log_analytics_daily_quota_gb >= 1
+    error_message = "Set -1 for no cap or at least 1 GB/day."
+  }
+}
+
+variable "functions_runtime_version" {
+  type        = string
+  description = "Isolated .NET runtime. Existing mode defaults to 8.0 for compatibility; use supported 10.0 for the new PoC. Publish the matching target framework."
+  default     = "8.0"
+  validation {
+    condition     = contains(["8.0", "10.0"], var.functions_runtime_version)
+    error_message = "Use runtime 8.0 or 10.0 with the matching application artifact."
+  }
+  validation {
+    condition     = var.deployment_mode != "cross_tenant" || var.functions_runtime_version == "10.0"
+    error_message = "The new cross-tenant PoC requires the supported .NET 10 runtime."
+  }
+}
+
+variable "storage_perimeter_enabled" {
+  type        = bool
+  description = "Proposed policy-compliant networking: enforced storage perimeter with Tenant B managed-identity ingress only."
+  default     = false
+  validation {
+    condition     = !var.storage_perimeter_enabled || var.deployment_mode == "cross_tenant"
+    error_message = "Storage perimeter mode is implemented for the keyless cross-tenant deployment only."
   }
 }

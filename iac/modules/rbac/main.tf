@@ -1,3 +1,9 @@
+variable "enabled" {
+  type        = bool
+  description = "Enable agent-related role assignments. False for messaging-only deployments."
+  default     = true
+}
+
 variable "agent_principal_id" {
   type        = string
   description = "Principal ID of the agent's user-assigned managed identity."
@@ -33,6 +39,12 @@ variable "approved_group_object_id" {
 variable "sre_agent_reader_user_object_ids" {
   type        = list(string)
   description = "Entra user object IDs granted the 'SRE Agent Reader' role for Azure portal access."
+}
+
+variable "sre_agent_standard_user_object_ids" {
+  type        = set(string)
+  description = "Entra user object IDs allowed to start SRE Agent investigations."
+  default     = []
 }
 
 # Read-only roles the agent needs to investigate resources (mirrors the roles the
@@ -75,7 +87,7 @@ resource "azurerm_role_assignment" "agent_reader" {
 
 # Allow an approved Entra security group to use (chat / @mention) the agent.
 resource "azurerm_role_assignment" "agent_users" {
-  count = var.approved_group_object_id == "" ? 0 : 1
+  count = var.enabled && var.approved_group_object_id != "" ? 1 : 0
 
   scope                = var.agent_id
   role_definition_name = "SRE Agent Standard User"
@@ -84,10 +96,19 @@ resource "azurerm_role_assignment" "agent_users" {
 }
 
 resource "azurerm_role_assignment" "agent_portal_readers" {
-  for_each = toset(var.sre_agent_reader_user_object_ids)
+  for_each = var.enabled ? toset(var.sre_agent_reader_user_object_ids) : toset([])
 
   scope                = var.agent_id
   role_definition_name = "SRE Agent Reader"
+  principal_id         = each.value
+  principal_type       = "User"
+}
+
+resource "azurerm_role_assignment" "agent_standard_users" {
+  for_each = var.enabled ? toset(var.sre_agent_standard_user_object_ids) : toset([])
+
+  scope                = var.agent_id
+  role_definition_name = "SRE Agent Standard User"
   principal_id         = each.value
   principal_type       = "User"
 }

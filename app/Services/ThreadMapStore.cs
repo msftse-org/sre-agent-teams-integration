@@ -2,22 +2,19 @@ using System.Security.Cryptography;
 using System.Text;
 using Azure;
 using Azure.Data.Tables;
-using Microsoft.Bot.Schema;
+using Microsoft.Agents.Core.Models;
 using Microsoft.Extensions.Configuration;
 
 namespace SreAgentTeamsBridge.Services;
 
 public sealed class ThreadMapStore
 {
-    private const string PartitionKey = "teams-conversations";
+    private const string PartitionKey = "teams-conversations-v2";
     private readonly TableClient _table;
 
     public ThreadMapStore(IConfiguration configuration)
     {
-        var connectionString = configuration["AzureWebJobsStorage"]
-            ?? throw new InvalidOperationException("AzureWebJobsStorage is not configured.");
-        var tableName = configuration["THREAD_MAP_TABLE"] ?? "threadmap";
-        _table = new TableClient(connectionString, tableName);
+        _table = StorageClients.Table(configuration, configuration["THREAD_MAP_TABLE"] ?? "threadmap");
     }
 
     public async Task<string?> GetThreadIdAsync(
@@ -76,7 +73,10 @@ public sealed class ThreadMapStore
 
     private static string CreateRowKey(ConversationReference conversationReference)
     {
-        var identity = $"{conversationReference.ChannelId}|{conversationReference.Conversation?.Id}";
+        var identity = System.Text.Json.JsonSerializer.Serialize(new[] {
+            conversationReference.ChannelId?.ToString(), conversationReference.Conversation?.TenantId,
+            conversationReference.Agent?.Id, conversationReference.User?.AadObjectId,
+            conversationReference.Conversation?.Id });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
     }
 

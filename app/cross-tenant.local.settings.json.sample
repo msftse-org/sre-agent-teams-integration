@@ -1,0 +1,15 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "MicrosoftAppType": "SingleTenant",
+    "MicrosoftAppId": "<bot-application-client-guid>",
+    "MicrosoftAppTenantId": "<tenant-b-guid>",
+    "BOT_FEDERATED_MI_CLIENT_ID": "<bot-uami-client-guid>",
+    "BRIDGE_DEPLOYMENT_MODE": "cross_tenant",
+    "BRIDGE_BACKEND": "echo",
+    "TEAMS_ALLOWED_TENANT_IDS": "<tenant-a-guid>",
+    "TEAMS_ALLOWED_USERS": ""
+  }
+}
