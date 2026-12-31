@@ -19,6 +19,11 @@ messaging-only PoC use the separate runbook, variables and state. Review the
 [upgrade precautions](docs/cross-tenant-milestone-2.md#same-tenant-upgrade-and-known-limits)
 before updating an existing deployment.
 
+Architecture diagrams:
+
+- [Single-tenant architecture](diagrams/architecture-single-tenant.png)
+- [Cross-tenant architecture](diagrams/architecture-cross-tenant.png)
+
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
 > takes no action against your resources.
