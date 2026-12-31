@@ -8,8 +8,9 @@ Teams app package.
 
 Milestone 2 implements authenticated echo and queued proactive replies for Teams
 in Tenant A and Azure in Tenant B. See the [cross-tenant runbook and cost review](docs/cross-tenant-milestone-2.md).
-The last isolated Azure plan contained 18 creates; final refresh currently requires
-Tenant B reauthentication. Deployment and live Teams testing remain pending. The [architecture assessment](docs/cross-tenant-assessment.md)
+The refreshed isolated Azure plan contains 18 creates, no updates or deletes, and
+one authorized test user. Plan/cost approval, deployment and live Teams testing
+remain pending. The [architecture assessment](docs/cross-tenant-assessment.md)
 records the initial decisions.
 
 The guide below describes the default **same-tenant SRE mode**. For the

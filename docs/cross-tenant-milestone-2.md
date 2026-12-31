@@ -137,13 +137,14 @@ supplied test environment.
 | `iac/.poc/messaging-plan.json` | Machine review; may contain sensitive values |
 | `iac/.poc/plan-ready.json` | Successful-refresh marker and SHA-256 of the exact reviewed plan |
 
-The last successful plan was reviewed as **18 creates, 0 updates, 0 deletes**.
-A final refresh is currently blocked by an Entra policy-change challenge in the
-Terraform AzureAD provider. The normal Tenant B CLI context and direct Graph reads
-work; a targeted Graph-scope sign-in is pending. Rerun the script successfully
-before requesting apply approval. Without `plan-ready.json`, treat any older snapshot as stale.
-The script only replaces final plan artifacts after a successful reviewed refresh.
-See [the error journal](../ERRORS.md) for the current authentication blocker.
+The refreshed plan was successfully generated and reviewed on **2026-12-31**:
+**18 creates, 0 updates, 0 deletes**. It includes the private allowlist for one
+Tenant A test user. Targeted Graph-scoped sign-in resolved the authentication
+blocker; see [the error journal](../ERRORS.md) for the verified resolution.
+The saved plan's digest matches `plan-ready.json`. No apply or application
+publication has occurred; plan and cost approval are still required.
+The script only replaces final artifacts after a successful reviewed refresh.
+Without a matching readiness marker, treat an older snapshot as stale.
 
 The reviewed inventory is:
 
@@ -267,7 +268,7 @@ job or reply is produced.
 | Local Functions Core Tools | Host starts; health returns 200; absent and malformed bearer return 401 |
 | Terraform formatting/init/validate | Passed |
 | Mocked Terraform mode tests | 2 passed; default same-tenant SRE retained, cross-tenant echo omits SRE |
-| Actual Tenant B Terraform plan | Last successful snapshot: 18 creates, no changes/deletes or SRE; final refresh requires reauthentication |
+| Actual Tenant B Terraform plan | Refreshed 2026-12-31: 18 creates, no changes/deletes or SRE; one test user in private plan inputs; awaiting apply/cost approval |
 | Python package/plan safety tests | 7 passed; includes failed/successful refresh artifact handling |
 | Both package modes with synthetic bot IDs | Exact three-file ZIP; official Teams 1.22 schema passed |
 | Final NuGet vulnerability query | No reported vulnerable packages from configured source after fixed-version overrides |
