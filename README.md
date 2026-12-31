@@ -21,8 +21,8 @@ before updating an existing deployment.
 
 Architecture diagrams:
 
-- [Single-tenant architecture](diagrams/architecture-single-tenant.png)
-- [Cross-tenant architecture](diagrams/architecture-cross-tenant.png)
+- [Single-tenant architecture](docs/architecture-single-tenant.md)
+- [Cross-tenant architecture](docs/architecture-cross-tenant.md)
 
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
