@@ -1,8 +1,8 @@
 # Milestone 2: authenticated echo and queued proactive replies
 
 The repository has separate visuals for the supported deployment modes:
-[single-tenant](architecture-single-tenant.md) and
-[cross-tenant](architecture-cross-tenant.md).
+[single-tenant](architecture-single-tenant.svg) and
+[cross-tenant](architecture-cross-tenant.svg).
 
 Status: **deployed and live-tested in Tenant B**. The original messaging plan
 and the Azure SRE Agent integration are applied; no Tenant A Azure resources
