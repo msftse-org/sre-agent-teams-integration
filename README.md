@@ -19,10 +19,6 @@ messaging-only PoC use the separate runbook, variables and state. Review the
 [upgrade precautions](docs/cross-tenant-milestone-2.md#same-tenant-upgrade-and-known-limits)
 before updating an existing deployment.
 
-Architecture diagrams:
-
-- [Single-tenant architecture](docs/architecture-single-tenant.svg)
-- [Cross-tenant architecture](docs/architecture-cross-tenant.svg)
 
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
@@ -193,9 +189,17 @@ as separate Teams messages, and eventually post the final findings.
 
 ## Architecture
 
-[![SRE Agent and Microsoft Teams Azure architecture](diagrams/sre-agent-azure-resources.png)](diagrams/sre-agent-azure-resources.drawio)
+The repository supports two deployment topologies:
 
-Select the diagram to open the editable diagrams.net source.
+- [Single-tenant architecture](docs/architecture/single-tenant-architecture.png)
+  keeps Teams, the bot, Functions, storage, and the Azure SRE Agent in one Entra
+  tenant.
+- [Cross-tenant architecture](docs/architecture/cross-tenant-architecture.png)
+  keeps the Teams user in Tenant A and the Azure bot, bridge, storage, and SRE
+  Agent in Tenant B, with explicit Entra federation and authorization.
+
+Both diagrams show the synchronous Teams path, the queued proactive path, and
+the managed-identity/observability relationships.
 
 ---
 
@@ -300,7 +304,7 @@ All resources are deployed into a single resource group (default
 │   ├── host.json
 │   ├── local.settings.json.sample
 │   └── cross-tenant.local.settings.json.sample
-├── diagrams/                  # Existing draw.io source and rendered architecture
+├── docs/architecture/         # Single-tenant and cross-tenant architecture diagrams
 ├── docs/                      # Assessment and milestone 2 runbook/cost review
 ├── iac/
 │   ├── modules/
