@@ -1,3 +1,9 @@
+variable "enabled" {
+  type        = bool
+  description = "Enable SRE Agent resources and existing-agent lookups. False for messaging-only deployments."
+  default     = true
+}
+
 variable "agent_name" {
   type        = string
   description = "Name of the Azure SRE Agent resource."
@@ -86,7 +92,7 @@ resource "azapi_resource" "sre_agent" {
   location  = var.location
   tags      = var.tags
 
-  count = var.create ? 1 : 0
+  count = var.enabled && var.create ? 1 : 0
 
   identity {
     type         = "SystemAssigned, UserAssigned"
@@ -133,7 +139,7 @@ resource "azapi_resource" "sre_agent" {
 # Bring-your-own SRE Agent: read the existing agent to surface its data-plane
 # endpoint and resource ID to the RBAC and Teams bridge modules.
 data "azapi_resource" "existing" {
-  count = var.create ? 0 : 1
+  count = var.enabled && !var.create ? 1 : 0
 
   type        = "Microsoft.App/agents@2025-05-01-preview"
   resource_id = var.existing_agent_id

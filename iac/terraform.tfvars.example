@@ -51,5 +51,5 @@ existing_log_analytics_workspace_id = ""
 tags = {
   workload        = "sre-agent-teams"
   managed_by      = "terraform"
-  SecurityControl = "Ignore"
+
 }

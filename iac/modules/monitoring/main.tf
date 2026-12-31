@@ -70,6 +70,7 @@ resource "azurerm_log_analytics_workspace" "this" {
   location            = var.location
   sku                 = "PerGB2018"
   retention_in_days   = var.retention_days
+  daily_quota_gb      = var.daily_quota_gb
   tags                = var.tags
 }
 
@@ -91,4 +92,10 @@ data "azurerm_application_insights" "existing" {
 
   name                = var.existing_application_insights_name
   resource_group_name = var.existing_application_insights_resource_group_name
+}
+
+variable "daily_quota_gb" {
+  type        = number
+  description = "Daily workspace ingestion cap in GB (-1 disables). Does not cap total Azure spend."
+  default     = -1
 }

@@ -4,8 +4,8 @@ output "bot_name" {
 }
 
 output "bot_app_id" {
-  description = "The managed-identity client ID used as the bot's Microsoft App ID (for the Teams app manifest)."
-  value       = azurerm_user_assigned_identity.func.client_id
+  description = "Bot application client ID (legacy managed-identity client ID in same-tenant mode)."
+  value       = local.bot_app_id
 }
 
 output "function_app_name" {
@@ -36,4 +36,9 @@ output "function_identity_client_id" {
 output "storage_account_name" {
   description = "Name of the storage account backing the Function App and thread map."
   value       = azurerm_storage_account.func.name
+}
+
+output "bot_registration_type" {
+  description = "Azure Bot resource registration type, distinct from Entra app audience."
+  value       = azurerm_bot_service_azure_bot.bot.microsoft_app_type
 }

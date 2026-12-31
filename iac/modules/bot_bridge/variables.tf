@@ -78,3 +78,38 @@ variable "function_max_instance_count" {
   description = "Maximum instance count for the Flex Consumption function app."
   default     = 40
 }
+
+variable "deployment_mode" {
+  type        = string
+  description = "Bot identity mode: same_tenant or cross_tenant."
+  default     = "same_tenant"
+}
+variable "backend_mode" {
+  type        = string
+  description = "Backend operation: sre or echo."
+  default     = "sre"
+}
+variable "bot_application_id" {
+  type        = string
+  description = "Application client ID of the cross-tenant Bot."
+  default     = null
+}
+variable "bot_mi_client_id" {
+  type        = string
+  description = "Bot federation UAMI client ID."
+  default     = null
+}
+variable "bot_mi_resource_id" {
+  type        = string
+  description = "Bot federation UAMI resource ID."
+  default     = null
+}
+variable "allowed_tenant_ids" {
+  type        = set(string)
+  description = "Allowed Teams tenant IDs."
+}
+variable "allowed_users" {
+  type        = list(string)
+  description = "Allowed tenantId:userObjectId pairs. Empty fails closed in cross-tenant mode."
+  default     = []
+}
