@@ -100,8 +100,9 @@ allowed_teams_users = {
 
 These values are Entra **user object IDs** in Tenant A, not app IDs or tenant IDs.
 Find them in Entra admin center → Users → select the test user → Object ID.
-The current local configuration has an empty user map: **everyone is denied**.
-User allowlist configuration must be included in a refreshed plan before approval.
+The private local configuration now allows one explicitly supplied Tenant A test
+user. User IDs are not committed. The updated allowlist must appear in a successful
+refreshed plan before approval; an empty map still denies all cross-tenant users.
 No Teams user needs Azure RBAC in B.
 
 Tenant B deployment requires Azure resource and role-assignment administration
@@ -137,9 +138,10 @@ supplied test environment.
 | `iac/.poc/plan-ready.json` | Successful-refresh marker and SHA-256 of the exact reviewed plan |
 
 The last successful plan was reviewed as **18 creates, 0 updates, 0 deletes**.
-A final refresh is currently blocked by an Entra policy-change reauthentication
-challenge; complete Tenant B CLI sign-in and rerun the script before requesting
-apply approval. Without `plan-ready.json`, treat any older snapshot as stale.
+A final refresh is currently blocked by an Entra policy-change challenge in the
+Terraform AzureAD provider. The normal Tenant B CLI context and direct Graph reads
+work; a targeted Graph-scope sign-in is pending. Rerun the script successfully
+before requesting apply approval. Without `plan-ready.json`, treat any older snapshot as stale.
 The script only replaces final plan artifacts after a successful reviewed refresh.
 See [the error journal](../ERRORS.md) for the current authentication blocker.
 

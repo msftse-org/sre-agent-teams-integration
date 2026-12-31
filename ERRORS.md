@@ -11,7 +11,7 @@ Durable record of failed actions, errors, fixes, and prevention guidance for age
 - **Failed action:** `scripts/plan-cross-tenant.sh` while refreshing the final review plan.
 - **Error:** HTTP 401 `InvalidAuthenticationToken`; `InteractionRequired`; `TokenCreatedWithOutdatedPolicies`.
 - **Cause:** Microsoft Entra's returned error states that continuous access evaluation requires fresh interaction after policy changes. A successful earlier plan does not establish that the cached token is still usable.
-- **Resolution:** Tenant B device sign-in was started with `az login --tenant <tenant-b-id> --use-device-code`. Awaiting user completion, then a successful plan rerun. No apply was attempted. `plan-ready.json` is absent; older snapshots are stale.
+- **Resolution:** The first device flow ended with `AADSTS70016` (authorization pending). After the user completed normal Tenant B sign-in, account context and direct Graph application lookups succeeded, but two provider plan attempts still returned the same policy challenge. Resource-form and scope-form CLI token requests returned different expiry metadata. A targeted `az login --tenant <tenant-b-id> --scope https://graph.microsoft.com/.default --use-device-code` was started; its completion and a successful provider plan are still pending. No apply was attempted. `plan-ready.json` is absent; older snapshots are stale.
 - **Prevention:** Reauthenticate in the intended tenant; keep provider registration disabled for review-only planning. Do not bypass corporate policy, skip an identity check to evade the challenge, or apply a stale plan. The plan helper now promotes artifacts only after a successful review.
 - **Related:** `docs/cross-tenant-milestone-2.md`; private `iac/.poc/` artifacts.
 
