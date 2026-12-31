@@ -189,14 +189,19 @@ as separate Teams messages, and eventually post the final findings.
 
 ## Architecture
 
-The repository supports two deployment topologies:
+The repository supports two deployment topologies. Select an image to open the
+full-resolution diagram.
 
-- [Single-tenant architecture](docs/architecture/single-tenant-architecture.png)
-  keeps Teams, the bot, Functions, storage, and the Azure SRE Agent in one Entra
-  tenant.
-- [Cross-tenant architecture](docs/architecture/cross-tenant-architecture.png)
-  keeps the Teams user in Tenant A and the Azure bot, bridge, storage, and SRE
-  Agent in Tenant B, with explicit Entra federation and authorization.
+**Single-tenant architecture** — Teams, the bot, Functions, storage, and the
+Azure SRE Agent are in one Entra tenant.
+
+[![Single-tenant Teams SRE Agent architecture](docs/architecture/single-tenant-architecture.png)](docs/architecture/single-tenant-architecture.png)
+
+**Cross-tenant architecture** — the Teams user is in Tenant A while the Azure
+bot, bridge, storage, and SRE Agent are in Tenant B, with explicit Entra
+federation and authorization.
+
+[![Cross-tenant Teams SRE Agent architecture](docs/architecture/cross-tenant-architecture.png)](docs/architecture/cross-tenant-architecture.png)
 
 Both diagrams show the synchronous Teams path, the queued proactive path, and
 the managed-identity/observability relationships.
