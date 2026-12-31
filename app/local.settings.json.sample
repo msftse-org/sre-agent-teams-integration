@@ -3,15 +3,16 @@
   "Values": {
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
-
     "MicrosoftAppType": "UserAssignedMSI",
     "MicrosoftAppId": "<uami-client-id>",
     "MicrosoftAppTenantId": "<tenant-id>",
-
     "SRE_AGENT_ENDPOINT": "https://<agent>--<id>.<hash>.<region>.azuresre.ai",
     "SRE_AGENT_RESOURCE_ID": "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/agents/<agent-name>",
     "SRE_AGENT_MI_CLIENT_ID": "<uami-client-id>",
-
-    "THREAD_MAP_TABLE": "threadmap"
+    "THREAD_MAP_TABLE": "threadmap",
+    "BRIDGE_DEPLOYMENT_MODE": "same_tenant",
+    "BRIDGE_BACKEND": "sre",
+    "TEAMS_ALLOWED_TENANT_IDS": "<tenant-id>",
+    "TEAMS_ALLOWED_USERS": ""
   }
 }
