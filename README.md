@@ -19,6 +19,7 @@ messaging-only PoC use the separate runbook, variables and state. Review the
 [upgrade precautions](docs/cross-tenant-milestone-2.md#same-tenant-upgrade-and-known-limits)
 before updating an existing deployment.
 
+
 > **Posture:** read-only diagnostics by default (`action_mode = ReadOnly`,
 > `access_level = Low`). The agent proposes findings and root-cause analysis; it
 > takes no action against your resources.
@@ -188,9 +189,22 @@ as separate Teams messages, and eventually post the final findings.
 
 ## Architecture
 
-[![SRE Agent and Microsoft Teams Azure architecture](diagrams/sre-agent-azure-resources.png)](diagrams/sre-agent-azure-resources.drawio)
+The repository supports two deployment topologies. Select an image to open the
+full-resolution diagram.
 
-Select the diagram to open the editable diagrams.net source.
+**Single-tenant architecture** — Teams, the bot, Functions, storage, and the
+Azure SRE Agent are in one Entra tenant.
+
+[![Single-tenant Teams SRE Agent architecture](docs/architecture/single-tenant-architecture.png)](docs/architecture/single-tenant-architecture.png)
+
+**Cross-tenant architecture** — the Teams user is in Tenant A while the Azure
+bot, bridge, storage, and SRE Agent are in Tenant B, with explicit Entra
+federation and authorization.
+
+[![Cross-tenant Teams SRE Agent architecture](docs/architecture/cross-tenant-architecture.png)](docs/architecture/cross-tenant-architecture.png)
+
+Both diagrams show the synchronous Teams path, the queued proactive path, and
+the managed-identity/observability relationships.
 
 ---
 
@@ -295,7 +309,7 @@ All resources are deployed into a single resource group (default
 │   ├── host.json
 │   ├── local.settings.json.sample
 │   └── cross-tenant.local.settings.json.sample
-├── diagrams/                  # Existing draw.io source and rendered architecture
+├── docs/architecture/         # Single-tenant and cross-tenant architecture diagrams
 ├── docs/                      # Assessment and milestone 2 runbook/cost review
 ├── iac/
 │   ├── modules/

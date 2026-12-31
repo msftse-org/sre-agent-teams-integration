@@ -1,5 +1,6 @@
 # Milestone 2: authenticated echo and queued proactive replies
 
+
 Status: **deployed and live-tested in Tenant B**. The original messaging plan
 and the Azure SRE Agent integration are applied; no Tenant A Azure resources
 were changed.
@@ -89,6 +90,15 @@ existing same-tenant runtime default are retained for compatibility. New
 cross-tenant plans require 10.0 because .NET 8's published Functions support end
 is November 10, 2026. See [Functions runtime versions][runtime]. Publish the
 artifact matching the configured runtime.
+
+The deployed trust boundary and message flow are shown below. Select an image
+to open the full-resolution diagram.
+
+[![Cross-tenant Teams SRE Agent architecture](architecture/cross-tenant-architecture.png)](architecture/cross-tenant-architecture.png)
+
+The same runtime components without the Tenant A/Tenant B federation boundary:
+
+[![Single-tenant Teams SRE Agent architecture](architecture/single-tenant-architecture.png)](architecture/single-tenant-architecture.png)
 
 ```mermaid
 sequenceDiagram
